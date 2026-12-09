@@ -25,6 +25,10 @@ read it as intent and apply it before anything else. Common shapes:
 | `the whole file`, `this module`, `the repo` | Scope becomes what they named instead of the changeset, and every line of it is in scope (§5, "Read whole files, fix the changed lines"). Warn if it's huge, then do it. |
 | `aggressive` / `light touch` | Move the bar for what's worth fixing, not the catalog. |
 | `threshold 6`, `bar 3` | Set the value threshold of §5.0 for this run. |
+| `as commits`, `commit each fix`, `review in parallel` | Each change lands as one checked commit on `unsmell/<run>` while the user reviews and comments in parallel, and one signed merge ends the run (§3.2). |
+| `the branch`, `since main`, `the last 3 commits` | The changeset is that range of commits plus the working changes (§3). |
+| `apply the review`, `review comments on #123` | Answer a pull request's comments on a series with fixup commits (§3.2, "Comments while it runs"). |
+| `approve`, `approve the series` | Fold the fixups, drop the rejected commits, and merge the series with one signed merge (§3.2, "The approval"). |
 
 Combine freely — `/unsmell only src/db.rs, duplication only, report only` is
 three constraints. If an argument contradicts a written style guide (§2), the
@@ -64,9 +68,11 @@ git ls-files --others --exclude-standard   # untracked files — read them whole
 ```
 
 If `git diff HEAD` is empty but the index isn't, fall back to
-`git diff --cached`. A target the user named narrows or replaces it (§1). Not a
-git repo? Use what the user named. If there is no changeset at all, say so and
-stop — don't invent one.
+`git diff --cached`. A range of commits (§1) widens the diff to
+`git diff "$(git merge-base <branch> HEAD)"`, which holds those commits and the
+working changes. A target the user named narrows or replaces it (§1). Not a git
+repo? Use what the user named. If there is no changeset at all, say so and stop
+— don't invent one.
 
 ### 3.0 Who runs the survey, and the files each step leaves
 
@@ -89,8 +95,8 @@ never become part of the next run's changeset.
    about 1,500 lines. A file goes in the same batch as its tests, and a moved
    file goes with the place it moved from. Every file of the changeset is in
    exactly one batch, tests and moved files included. Nothing counts as "only
-   moved" or "only edited". The one exception is the plan file, such as
-   `TODO.md` (§5, "PLAN").
+   moved" or "only edited". The one exception is the plan, such as `TODO.md` or
+   the task files in `.tasks/` (§5, "PLAN").
 
 2. **One survey agent per batch, all in parallel.** Each is a fresh agent, never
    a fork: a fork inherits the main agent's context, and that context is exactly
@@ -151,11 +157,14 @@ never become part of the next run's changeset.
    git worktree add --detach "$run/worktrees/<change>" "$base"   # once per change
    ```
 
-   Every commit the run makes is a temporary one, such as `$base` here or a
-   stacked change's start, and is made the same way: `git commit-tree` with
-   `-c commit.gpgsign=false`, never `git commit`. Such a commit is never pushed.
-   Signing one would wait on the user's signing agent each time, and
-   `git commit` would run the project's hooks and move a branch.
+   Every commit the run makes is unsigned. Signing one would wait on the user's
+   signing agent each time. A temporary commit, such as `$base` here or a
+   stacked change's start, is made with `git commit-tree` and
+   `-c commit.gpgsign=false`, never `git commit`, which would run the project's
+   hooks and move a branch, and it is never pushed. The commits of a series
+   (§3.2) are made with `git commit`, so that the hooks run on each one. The one
+   signed commit is the merge that approves a series, made while the user is
+   there.
 
    **The build check** is the project's fastest command that fails on code that
    does not compile or type-check: `cargo check`, `go build ./...`,
@@ -209,9 +218,10 @@ never become part of the next run's changeset.
    decision entries instead of a patch.
 
 6. **The user reviews the changes one at a time.** One change mixed into twenty
-   is hard to judge; one at a time, each gets a real verdict. The FIX, ASK and
-   KEEP changes are reviewed, highest score first, and an alternative comes
-   right after the change it is stacked on. The user reviews in the main
+   is hard to judge; one at a time, each gets a real verdict. A run that commits
+   (§3.2) skips this step and step 8: its reviewer reads the series. The FIX,
+   ASK and KEEP changes are reviewed, highest score first, and an alternative
+   comes right after the change it is stacked on. The user reviews in the main
    worktree, where their editor is already open. The review borrows the index:
    it holds the snapshot with every change accepted so far, and the working tree
    adds the change under review, unstaged, so that `git diff` and the editor's
@@ -282,7 +292,10 @@ never become part of the next run's changeset.
 
    **A run that no user can answer**, such as a headless one, runs as
    `patches only` does (§1): every patch is written, and nothing is reviewed or
-   merged. Every ASK becomes a PLAN entry that records its options.
+   merged. Every ASK becomes a PLAN entry that records its options. With
+   `as commits`, it lands the series and stops before the approval (§3.2), and
+   each ASK is committed with the option it would recommend, for the user to
+   decide.
 
    After the last verdict, the main agent runs the project's full check once on
    the result: its tests and linters. A failure is fixed in the change whose
@@ -355,6 +368,7 @@ finding of every findings file:
   after: [c1]                     # a stacked change only: the changes its patch starts from
   verdict: plan                   # step 6: accept, reject, plan or later
   note: use pydantic-settings     # the user's reason or direction, when given
+  commit: 3f2a9c1                 # a run that commits (§3.2): the change's commit
 ```
 
 Every file is YAML in block style, as above, and must parse. Quote a value that
@@ -1049,6 +1063,185 @@ does (ADR 0020). A build's addresses exist only after that build deploys."""
 /// JSON-RPC requests in flight per fetcher, at most.        ✓ the referent named, and a bound
 ```
 
+### 3.2 A run that commits
+
+With `as commits` (§1), the run and the review go on in parallel. Agents survey,
+edit and commit. The user reads each commit in their own editor as it lands, and
+comments on it whenever they like. The run never waits for the user until the
+end, where one approval and one signature cover the whole work. Every commit is
+atomic, and every commit passes the project's hooks and its commit check
+(below), and the series passes the full test suite. Steps 1 to 5 and 7 of §3.0
+run as usual. Steps 6 and 8 do not run: nobody is asked about one change at a
+time, and the user's index is never borrowed.
+
+**The series has its own branch.** It lives on `unsmell/<run>`, which is checked
+out in the main worktree, so that the user's editor shows each commit as it
+lands, in VS Code's source control graph or in `git log`. The working branch
+does not move until the approval. At the start, before the survey:
+
+```sh
+work=$(git symbolic-ref --short HEAD)
+git switch -c "unsmell/<run>"      # the uncommitted changeset comes along
+```
+
+When the changeset holds uncommitted work, that work becomes the first commit of
+the series. It is made the way every commit of the series is made (see
+"Landing"), unsigned, with a message drafted from its diff that says it is the
+user's work under review. The user approves it with the rest. It holds the whole
+changeset, staged, unstaged and untracked. The changes that the hooks make, such
+as formatting, are part of it. A hook that fails without fixing the code is the
+one exception to "every commit passes": the commit is then made with
+`--no-verify`, its message names the hook, and the failure is a finding of this
+run, which a later commit fixes. That commit is `$base` (§3.0, step 5), and the
+editors start from it. When the changeset is commits only, such as `the branch`
+(§1), the series starts at `HEAD`, and `$base` is the snapshot as usual.
+
+**Landing.** The main agent lands one change at a time, in a check worktree that
+is detached at the tip of the series. It lands the changes in the order in which
+the editors finish, so that the user can read the first commits while slower
+editors still work. Among the changes that are ready, the highest score goes
+first, and an alternative waits for the change it is stacked on. Every FIX, ASK
+and KEEP change gets its own commit, and so does every task that §5, "PLAN"
+writes, so that the user can drop any one of them alone. A SKIP change gets no
+commit.
+
+```sh
+chk=$run/worktrees/check
+git worktree add --detach "$chk" HEAD        # once per run
+git -C "$chk" apply --3way "$run/fixes/<change>.patch"
+git -C "$chk" add -A
+git -C "$chk" -c commit.gpgsign=false commit -q -F "$run/messages/<change>.txt"
+# the commit check runs in "$chk" here
+git merge --ff-only "$(git -C "$chk" rev-parse HEAD)"   # in the main worktree
+```
+
+- **The hooks run on every commit.** A series commit is made with `git commit`,
+  never with `--no-verify`. A hook that rewrites files fails the commit; the
+  main agent stages the rewrite and commits again, so that it is part of the
+  commit.
+- **The commit check runs on every commit** before it lands: the project's
+  linters, its type check, and its fast tests. Most projects with a slow suite
+  already name a fast subset, such as a `test:unit` script, a `-m "not slow"`
+  marker, `cargo test --lib` or `go test -short`; the commit check uses it. A
+  project with no such subset runs its whole suite here. A slow test that is the
+  only one to cover what the commit touches, such as an integration test of the
+  module it edits, runs too, alone: a commit is checked by every test that can
+  catch it, not by every test there is. The checks share one build directory, as
+  the editors do. A commit that fails goes back to its editor and is made again.
+  Nothing lands red.
+- **The full test suite runs on the tip** once the last change and the last
+  re-check fix have landed. A failure is fixed in the commit that caused it, as
+  a `fixup!` of that commit, and the suite runs again.
+- **A patch that no longer applies**, because an earlier commit changed its
+  lines, is redone by hand on the tip, to the same final shape.
+- **The main worktree only ever moves by a fast-forward.** The user's editor
+  then shows finished commits only, and the hooks and the checks never write
+  into a file that the user is reading. A fast-forward refuses to run rather
+  than overwrite an edit of the user; see "The user's own edits".
+
+No commit of the series is signed. A signature waits on the user's key, a
+passphrase or a touch. A series of twenty commits would stop twenty times, often
+while nobody is there. The work is signed once, at the approval.
+
+The message of a change is `$run/messages/<change>.txt`. Its subject names the
+change by what it does, in the commit convention of the project when §2 has a
+written one, and otherwise as `unsmell: <what it does>`. Its body has one
+paragraph per finding: the row, `path:line`, the claim, the decision and the
+score. An ASK names the option it did not take, so that the user can ask for it.
+A KEEP gives its reason and the trigger that ends it (§7). The trailers come
+last: `Unsmell-Run: <run>`, `Unsmell-Change: <change>`, and the attribution
+lines that the session asks of every commit. `decisions.yaml` records each
+change's commit as `commit: <sha>`.
+
+Step 7 runs on the tip once the last change has landed. Its fixes land in the
+same way. A re-check fix in the code that a commit of the series wrote is a
+`fixup!` of that commit (below), because it finishes that commit's work (§5, "A
+fix is finished or not made").
+
+**Comments while it runs.** The user may send a message at any time: approve
+(`c1 to c5 are fine`), comment (`c3: name it Window`), or reject (`drop c4`).
+The main agent reads them between two landings and never stops the run to wait
+for one:
+
+- **A change to a commit** goes to an editor (§3.0, step 5) that starts from the
+  tip. Its patch lands as a commit whose subject is `fixup! ` and the subject of
+  the commit it changes. It is not an amend: the user has already read that
+  commit, and the fixup shows exactly the answer to the comment.
+- **A rejection** is recorded. The commit is dropped at the approval.
+- **An approval** is recorded on each change it names.
+- **A question** gets an answer in the conversation, and no code.
+- **A lasting decision** goes where the project keeps its decisions, as a `plan`
+  verdict of §3.0, step 6 does.
+
+Each one goes into the change's entries in `decisions.yaml` as `verdict`
+(`accept`, `reject` or `plan`), with the user's words as `note`. The comments of
+a pull request (`apply the review`, `review comments on #<n>`) are handled in
+the same way. The run reads them with
+`gh api repos/{owner}/{repo}/pulls/<n>/comments` and the review bodies, maps a
+comment on a line to the commit that wrote it
+(`git blame "$work"..HEAD -L <line>,<line> -- <path>`), and posts nothing until
+the user says so.
+
+**The user's own edits.** An edit that the user makes in the main worktree is a
+comment written as code. Before each landing, the main agent checks
+`git status`. Each edit becomes a `fixup!` commit of the commit whose lines it
+touches, made in the main worktree with the hooks, and its message says that the
+edit is the user's. The check worktree then moves to it. An edit that touches no
+commit of the series, or more than one, is asked about.
+
+**The approval.** After the last landing and the last re-check, the main agent
+prints the series, `git log --oneline "$work"..`, with the state of each commit:
+approved, commented, rejected or open. Then it asks one question: approve the
+series, or keep reviewing. The question covers every commit that the user has
+not yet approved, so that one answer can approve the whole series. Nothing
+reaches the working branch until every commit is approved or dropped.
+
+1. **Fold and drop.** One rebase folds each fixup into its commit, drops each
+   rejected commit together with its fixups, and runs the hooks and the commit
+   check on every commit that it rewrites, so that the folded commits are still
+   checked. When it changed anything, the full test suite runs once more on the
+   new tip. The todo list comes from a script, never from an editor. When there
+   is nothing to fold or drop, this step is skipped.
+
+   ```sh
+   GIT_SEQUENCE_EDITOR="sed -i -E '/^(pick|fixup) <short-sha> /s/^[a-z]+/drop/; /^fixup [0-9a-f]+ fixup! <subject>$/s/^fixup/drop/'" \
+     git -c commit.gpgsign=false rebase -i --autosquash --exec "<hooks and commit check>" "$work"
+   ```
+
+   A rejected commit is dropped, never reverted in place. A `fixup!` that held
+   its revert would squash into an empty commit, and the rebase would stop
+   there. A later commit that needed the dropped one fails its check here and is
+   made again.
+
+2. **Merge and sign once.** One merge commit brings the series into the working
+   branch, and it is the only commit of the run that is signed:
+
+   ```sh
+   git switch "$work"
+   git merge --no-ff -S "unsmell/<run>" -F "$run/merge.txt"
+   git branch -d "unsmell/<run>"
+   ```
+
+   The signature on the merge covers every commit under it, because each commit
+   names its parents by hash. It is made at the one moment when the user is
+   present to approve, and it records the approval in the history. `-S` is left
+   out unless `git config commit.gpgsign` is true or §2 requires signatures. The
+   message `$run/merge.txt` has one line per commit, and the report lines of the
+   findings that the series did not fix (`Planned`, `Skipped`, `Discarded`), so
+   that a later reader of the history sees what was left, and why, beside what
+   was done. A project whose written rules (§2) forbid merge commits gets a
+   fast-forward instead, and its tip is signed:
+   `git commit --amend --no-edit --no-verify -S`. A remote that requires every
+   commit to be signed is the one case where the rebase of step 1 also gets
+   `--gpg-sign`.
+
+Then the check worktree is removed. Nothing is pushed.
+
+A run that no user can answer lands its series and stops before the approval. It
+leaves the branch, and its report says how to approve: `/unsmell approve`. A run
+that stops early does the same. `approve` (§1) resumes at the approval, for the
+newest run whose branch still exists.
+
 ## 4. The catalog
 
 A row that names a §3 pass gives only a short tell; the pass owns the full tell
@@ -1214,16 +1407,29 @@ the rule is a PLAN entry against the style guide.
 **KEEP** — rare. See §7.
 
 **PLAN** — a real smell that this run does not fix: it is out of scope, too
-large for this commit, or waits on a decision. Write it into the project's own
-plan, the place where the next person will look for work: the `TODO.md` or plan
-document the repo already keeps, or its issue tracker. If the repo has none, ask
-once where plans go. A run that may not ask (§1, §3.0, step 6) asks nothing: its
-plans go into the report's `Planned` lines, with the note that the repo has no
-plan file. Each entry says where the smell is, what is wrong, and the fix or the
-options, so that someone without this conversation can act on it. Group the
-entries of one run under one heading that names the run. A smell that appears
-only in the report is not planned: the report scrolls away, and the smell goes
-with it.
+large for this commit, or waits on a decision. Most are findings outside the
+code under review. Write it into the project's own plan, the place where the
+next person will look for work, as items that can each be done alone:
+
+- **One task per finding.** Findings go into one task only when they are so
+  tangled that one fix covers them all. A task that collects a run's dozen
+  findings is never done, because nobody can pick it up whole.
+- **Where.** In a project with `.tasks/`, each item is a task file in the form
+  of the tasks skill: its Goal says where the smell is and what is wrong, and
+  its Next gives the fix or the options. Never create `.tasks/` unasked, as that
+  skill says. Otherwise the items go into the project's issue tracker, or one
+  entry each into the `TODO.md` or plan document the repo keeps, under one
+  heading that names the run. A finding that is a lasting decision rather than
+  work goes into the project's decision docs, such as its ADRs or design docs.
+- **No plan.** If the repo has none, ask once whether to set up `.tasks/` or
+  where plans go. A run that may not ask (§1, §3.0, step 6) asks nothing: its
+  plans go into the report's `Planned` lines, with the note that the repo has no
+  plan.
+
+Each item says where the smell is, what is wrong, and the fix or the options, so
+that someone without this conversation can act on it. A smell that appears only
+in the report is not planned: the report scrolls away, and the smell goes with
+it.
 
 An entry already in the plan is a decision that someone has made: the smell is
 known and its fix waits. A later run does not act on it unless its arguments
@@ -1383,6 +1589,7 @@ Planned  path:line  smell → where the plan entry is (file and heading, or issu
 Discarded path:line  finding → why it does not hold
 Skipped  path:line  finding → its score, under the threshold
 Rejected path:line  smell → the user's reason
+Series   <work>..unsmell/<run>  <n> commits: approved, rejected, open; merged and signed, or how to approve
 ```
 
 The Survey line is not optional and its numbers come from the pass, not from
@@ -1401,8 +1608,9 @@ rewrite that reads badly in the report reads badly in the code.
 
 The `Fixed`, `Asked`, `Kept`, `Planned`, `Discarded`, `Skipped` and `Rejected`
 lines together account for every finding of the run, and the report names any
-finding still open (§5, "Every finding ends in a bucket"). Then one line names
-the run directory, so that the user can review the findings and decisions there,
-and the last line gives the verification result (tests/typecheck:
-pass/fail/absent). No essays. If the explanation is longer than the diff, the
-diff was wrong.
+finding still open (§5, "Every finding ends in a bucket"). In a run that commits
+(§3.2), each `Fixed`, `Asked` and `Kept` line starts with its commit's short
+sha, and the `Series` line follows them. Then one line names the run directory,
+so that the user can review the findings and decisions there, and the last line
+gives the verification result (tests/typecheck: pass/fail/absent). No essays. If
+the explanation is longer than the diff, the diff was wrong.

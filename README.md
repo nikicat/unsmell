@@ -37,6 +37,15 @@ reject, plan or later (§3.0, step 6). At the end your index comes back with
 every accepted line staged (§3.0, step 8). The run commits nothing to a branch
 (§3.0, step 5).
 
+Or, with `as commits`, the run and your review go on in parallel (§3.2). Each
+fix lands as one commit on an `unsmell/<run>` branch, checked out in your
+worktree. Every commit passes the project's hooks, linters and fast tests, plus
+any slow test that covers what it touches, and the full suite runs once on the
+finished series. You read the commits in your editor as they land and comment at
+any time; a comment comes back as a fixup commit. Nothing is signed while it
+runs. `approve` folds the fixups, drops what you rejected, and merges the series
+into your branch with one signed merge.
+
 Every finding ends in one bucket, and the survey covers the whole changeset
 every time (§5). When you point at a smell it missed, it sweeps for every
 sibling of that kind (§5.1).
@@ -84,6 +93,9 @@ second one sees the new version.
 /unsmell duplication only, report only
 /unsmell the whole auth module, aggressive
 /unsmell patches only
+/unsmell the branch, as commits
+/unsmell apply the review on #42
+/unsmell approve
 /unsmell just do it
 ```
 
