@@ -20,12 +20,11 @@ read it as intent and apply it before anything else. Common shapes:
 | `only duplication`, `just the long functions`, `skip naming` | Run the named rows of §4 only. |
 | `report only`, `dry run`, `don't fix anything` | Everything becomes a report line. Zero edits, zero questions. The run still writes its files (§3.0), with the decisions it would have made, and stops before the editors. |
 | `patches only`, `don't merge` | Run §3.0 up to the patches (§3.0, step 5) and stop: nothing is merged into the working tree, nothing is re-checked, and no question is asked. The report lists each task with its patch. |
-| `fix everything`, `don't ask`, `just do it` | §3.0, step 6 accepts every FIX, ASK and KEEP change without asking. For an ASK, apply the option you'd have recommended, and say what you chose and what the alternative was. |
-| `ask first`, `check with me` | The default already asks about every FIX, ASK and KEEP change (§3.0, step 6). |
+| `fix everything`, `don't ask`, `just do it` | In a review one at a time, §3.0, step 6 accepts every FIX, ASK and KEEP change without asking. For an ASK, apply the option you'd have recommended, and say what you chose and what the alternative was. A run that commits already works this way until the approval (§3.2). |
+| `one at a time`, `ask first`, `in the working tree`, `no commits` | No series: the user reviews each change in the working tree (§3.0, step 6), and the index comes back with every accepted line staged (§3.0, step 8). |
 | `the whole file`, `this module`, `the repo` | Scope becomes what they named instead of the changeset, and every line of it is in scope (§5, "Read whole files, fix the changed lines"). Warn if it's huge, then do it. |
 | `aggressive` / `light touch` | Move the bar for what's worth fixing, not the catalog. |
 | `threshold 6`, `bar 3` | Set the value threshold of §5.0 for this run. |
-| `as commits`, `commit each fix`, `review in parallel` | Each change lands as one checked commit on `unsmell/<run>` while the user reviews and comments in parallel, and one signed merge ends the run (§3.2). |
 | `the branch`, `since main`, `the last 3 commits` | The changeset is that range of commits plus the working changes (§3). |
 | `apply the review`, `review comments on #123` | Answer a pull request's comments on a series with fixup commits (§3.2, "Comments while it runs"). |
 | `approve`, `approve the series` | Fold the fixups, drop the rejected commits, and merge the series with one signed merge (§3.2, "The approval"). |
@@ -36,7 +35,10 @@ user's argument wins for this run; say so once.
 
 Ambiguous argument? Take the reading a careful colleague would and state the
 assumption in the report. Only stop to ask if getting it wrong would waste the
-whole run. No arguments at all: full default behaviour, everything below.
+whole run. No arguments at all: full default behaviour, everything below. The
+default run commits (§3.2): each change lands as one checked commit on
+`unsmell/<run>` while the user reviews and comments in parallel, and one signed
+merge ends the run.
 
 ## 2. Ground truth for style
 
@@ -217,17 +219,17 @@ never become part of the next run's changeset.
    done as described says so, and the main agent records that in the change's
    decision entries instead of a patch.
 
-6. **The user reviews the changes one at a time.** One change mixed into twenty
-   is hard to judge; one at a time, each gets a real verdict. A run that commits
-   (§3.2) skips this step and step 8: its reviewer reads the series. The FIX,
-   ASK and KEEP changes are reviewed, highest score first, and an alternative
-   comes right after the change it is stacked on. The user reviews in the main
-   worktree, where their editor is already open. The review borrows the index:
-   it holds the snapshot with every change accepted so far, and the working tree
-   adds the change under review, unstaged, so that `git diff` and the editor's
-   source control view show exactly that change. The user's own index is saved
-   first and given back at the end, so the borrowing never loses what they
-   staged:
+6. **With `one at a time` (§1), the user reviews the changes one at a time.**
+   One change mixed into twenty is hard to judge; one at a time, each gets a
+   real verdict. A run that commits (§3.2), the default, skips this step and
+   step 8: its reviewer reads the series. The FIX, ASK and KEEP changes are
+   reviewed, highest score first, and an alternative comes right after the
+   change it is stacked on. The user reviews in the main worktree, where their
+   editor is already open. The review borrows the index: it holds the snapshot
+   with every change accepted so far, and the working tree adds the change under
+   review, unstaged, so that `git diff` and the editor's source control view
+   show exactly that change. The user's own index is saved first and given back
+   at the end, so the borrowing never loses what they staged:
 
    ```sh
    # once, before the first change; stop if the working tree moved since $base
@@ -290,12 +292,12 @@ never become part of the next run's changeset.
    so that a change too large to judge against the base is made on top of
    everything accepted so far. Its patch is then reviewed like the others.
 
-   **A run that no user can answer**, such as a headless one, runs as
-   `patches only` does (§1): every patch is written, and nothing is reviewed or
-   merged. Every ASK becomes a PLAN entry that records its options. With
-   `as commits`, it lands the series and stops before the approval (§3.2), and
-   each ASK is committed with the option it would recommend, for the user to
-   decide.
+   **A run that no user can answer**, such as a headless one, lands the series
+   and stops before the approval (§3.2), and each ASK is committed with the
+   option it would recommend, for the user to decide. With `one at a time`, it
+   runs as `patches only` does (§1) instead: every patch is written, and nothing
+   is reviewed or merged. Every ASK then becomes a PLAN entry that records its
+   options.
 
    After the last verdict, the main agent runs the project's full check once on
    the result: its tests and linters. A failure is fixed in the change whose
@@ -1065,14 +1067,14 @@ does (ADR 0020). A build's addresses exist only after that build deploys."""
 
 ### 3.2 A run that commits
 
-With `as commits` (§1), the run and the review go on in parallel. Agents survey,
-edit and commit. The user reads each commit in their own editor as it lands, and
-comments on it whenever they like. The run never waits for the user until the
-end, where one approval and one signature cover the whole work. Every commit is
-atomic, and every commit passes the project's hooks and its commit check
-(below), and the series passes the full test suite. Steps 1 to 5 and 7 of §3.0
-run as usual. Steps 6 and 8 do not run: nobody is asked about one change at a
-time, and the user's index is never borrowed.
+By default the run and the review go on in parallel; `one at a time` (§1) turns
+this off. Agents survey, edit and commit. The user reads each commit in their
+own editor as it lands, and comments on it whenever they like. The run never
+waits for the user until the end, where one approval and one signature cover the
+whole work. Every commit is atomic, and every commit passes the project's hooks
+and its commit check (below), and the series passes the full test suite. Steps 1
+to 5 and 7 of §3.0 run as usual. Steps 6 and 8 do not run: nobody is asked about
+one change at a time, and the user's index is never borrowed.
 
 **The series has its own branch.** It lives on `unsmell/<run>`, which is checked
 out in the main worktree, so that the user's editor shows each commit as it
@@ -1102,8 +1104,9 @@ the editors finish, so that the user can read the first commits while slower
 editors still work. Among the changes that are ready, the highest score goes
 first, and an alternative waits for the change it is stacked on. Every FIX, ASK
 and KEEP change gets its own commit, and so does every task that §5, "PLAN"
-writes, so that the user can drop any one of them alone. A SKIP change gets no
-commit.
+writes, so that the user can drop any one of them alone. A series plans only
+what lies outside the code under review (§5, "PLAN"), so it is mostly fix
+commits. A SKIP change gets no commit.
 
 ```sh
 chk=$run/worktrees/check
@@ -1425,6 +1428,16 @@ next person will look for work, as items that can each be done alone:
   where plans go. A run that may not ask (§1, §3.0, step 6) asks nothing: its
   plans go into the report's `Planned` lines, with the note that the repo has no
   plan.
+
+**A series plans only what lies outside the code under review.** The code under
+review is the lines that §5, "Read whole files, fix the changed lines" fixes:
+the changed lines, or every line of a file, module or repo that the user named.
+In a run that commits (§3.2), a smell in it is never planned because it is too
+large or waits on a decision. It is fixed in a commit of its own, and an ASK
+lands with the option you'd recommend. Each commit can be dropped alone, so a
+task buys nothing a commit does not, and a series that ends in more task commits
+than fixes has fixed little. PLAN keeps the smells in sibling code: other lines
+of a touched file, and code that the run does not review. A SKIP stays a SKIP.
 
 Each item says where the smell is, what is wrong, and the fix or the options, so
 that someone without this conversation can act on it. A smell that appears only
