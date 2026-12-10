@@ -1,6 +1,6 @@
 {
   "name": "unsmell",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "description": "Find and fix code smells in your working changes before you commit: duplication, unnamed tuples and returns, primitive obsession, boolean and algebraic blindness, long functions, if-forests, parameter bloat, data clumps, missing receivers, misplaced rules, request-scoped values threaded through methods, unparsed input, split protocols, repeated derivations, concept mixing, mixed altitude, pass-through wrappers, generic machinery written inline, oversized locks, facts duplicated across comments, and comments that restate the code instead of carrying its design decision or contract, do not parse, or read as compressed shorthand.",
   "author": { "name": "Nikolay Bryskin" },
   "repository": "https://github.com/nikicat/unsmell",
