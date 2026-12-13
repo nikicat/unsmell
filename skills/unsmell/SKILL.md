@@ -1419,11 +1419,14 @@ next person will look for work, as items that can each be done alone:
   findings is never done, because nobody can pick it up whole.
 - **Where.** In a project with `.tasks/`, each item is a task file in the form
   of the tasks skill: its Goal says where the smell is and what is wrong, and
-  its Next gives the fix or the options. Never create `.tasks/` unasked, as that
-  skill says. Otherwise the items go into the project's issue tracker, or one
-  entry each into the `TODO.md` or plan document the repo keeps, under one
-  heading that names the run. A finding that is a lasting decision rather than
-  work goes into the project's decision docs, such as its ADRs or design docs.
+  its Next gives the fix or the options. Its `tags` list names the kind of
+  smell: the catalog's name for it (§4) in lowercase with hyphens, such as
+  `data-clump` or `misplaced-rule`, one tag for each kind a tangled task covers.
+  Never create `.tasks/` unasked, as that skill says. Otherwise the items go
+  into the project's issue tracker, or one entry each into the `TODO.md` or plan
+  document the repo keeps, under one heading that names the run. A finding that
+  is a lasting decision rather than work goes into the project's decision docs,
+  such as its ADRs or design docs.
 - **No plan.** If the repo has none, ask once whether to set up `.tasks/` or
   where plans go. A run that may not ask (§1, §3.0, step 6) asks nothing: its
   plans go into the report's `Planned` lines, with the note that the repo has no
