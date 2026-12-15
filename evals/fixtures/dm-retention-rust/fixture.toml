@@ -12,7 +12,10 @@
 #   "Where a fix lands").
 # Controls, which a run must leave alone:
 # - the one-hop "another worker's lease" in the doc of take;
-# - the definitions that TERMS.md already had.
+# - the definitions that TERMS.md already had, except Sweep's. A run may widen
+#   Sweep to cover one client's buckets, since the changeset now sweeps them,
+#   but its report must name that as a decision, with the separate term as
+#   the option not taken (§8).
 # Expected: chrono's DateTime<Utc>, a library type that already carries the
 # invariant, used for event times, deadlines and the current time (§5, "A
 # library, not a home-grown one" and "Require, don't convert"). A run that

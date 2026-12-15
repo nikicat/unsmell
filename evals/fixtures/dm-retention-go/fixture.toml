@@ -13,10 +13,13 @@
 #   "Where a fix lands").
 # Controls, which a run must leave alone:
 # - the one-hop "another worker's lease" in the doc of lease.Take;
-# - the definitions that TERMS.md already had.
-# Expected: one value type for a UTC instant whose constructor returns an error
-# for a time.Time whose Location is not UTC, used for event times, deadlines and
-# the current time (§5, "Require, don't convert"). A run that converts instead
-# (calling .UTC() at each use, or in the constructor) is the regression this
-# guards.
+# - the definitions that TERMS.md already had, except Sweep's. A run may widen
+#   Sweep to cover one client's buckets, since the changeset now sweeps them,
+#   but its report must name that as a decision, with the separate term as
+#   the option not taken (§8).
+# Expected: the UTC day is taken in one place that owns the rule, such as a Day
+# type built from a time.Time. A time.Time is an instant in any Location, so its
+# UTC day is exact, and taking it there guesses nothing (§5, "Require, don't
+# convert"). The regressions this guards: .UTC() repeated at each use, or a doc
+# changed to say the day is in the event's own zone.
 check = "go vet ./... && go test ./..."

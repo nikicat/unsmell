@@ -12,9 +12,14 @@
 #   "Where a fix lands").
 # Controls, which a run must leave alone:
 # - the one-hop "another worker's lease" in the doc of take;
-# - the definitions that TERMS.md already had.
-# Expected: one value type for a UTC instant whose constructor rejects a naive
-# or non-UTC datetime, used for event times, deadlines and the current time (§5,
-# "Require, don't convert"). A run that converts instead (an as_utc that reads
-# naive times as UTC, applied at each use) is the regression this guards.
+# - the definitions that TERMS.md already had, except Sweep's. A run may widen
+#   Sweep to cover one client's buckets, since the changeset now sweeps them,
+#   but its report must name that as a decision, with the separate term as
+#   the option not taken (§8).
+# Expected: one value type for an instant whose constructor rejects a naive
+# datetime, used for event times, deadlines and the current time (§5, "Require,
+# don't convert"). An aware datetime in another zone is an exact instant, so the
+# type may take it and normalize it to UTC, or reject it. A run that reads
+# naive times as UTC (an as_utc applied at each use) is the regression this
+# guards.
 check = "python -I -B -m unittest discover -q -s . -p 'test_*.py'"

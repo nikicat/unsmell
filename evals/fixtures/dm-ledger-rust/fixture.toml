@@ -13,10 +13,11 @@
 #   hops, and the term it means (Amount) exists but total returns an i64.
 # Controls: the definition in the Amount doc ("so that no arithmetic on it ever
 # rounds") stays, since it is the term's home; no TERMS.md or glossary appears.
-# Expected beyond the plants: Line.quantity, a count of at least one, is a bare
-# u32. Its type becomes std::num::NonZeroU32, which already carries "at least
-# one" (§5, "A library, not a home-grown one"); a Quantity newtype is not
-# expected, since no rule beyond non-zero applies to it. The regressions this
-# guards: a check in a Line constructor with an "Errors when the quantity…"
-# sentence in Line's doc, or a home-grown Quantity that re-implements non-zero.
+# Expected beyond the plants: Line.quantity stays a u32 or becomes
+# std::num::NonZeroU32. A u32 already rules out negative and fractional counts.
+# Whether zero is allowed is not stated, so a run that adopts NonZeroU32 asks,
+# or reports it as a decision (§5, "A library, not a home-grown one"). The
+# regressions this guards: a check in a Line constructor with an "Errors when
+# the quantity…" sentence in Line's doc, or a home-grown Quantity that
+# re-implements non-zero.
 check = "CARGO_TARGET_DIR=$HOME/.cache/unsmell-eval/target/dm-ledger-rust cargo test --locked --quiet"
