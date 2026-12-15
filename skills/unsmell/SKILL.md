@@ -321,7 +321,11 @@ never become part of the next run's changeset.
    agent. Their editors start from a commit of the borrowed index, as an
    implemented PLAN change does, and their patches are diffs from that commit.
    Stop when a re-check returns no finding that the run would fix, or after
-   three re-checks; then every finding still open is planned (§5).
+   three re-checks; then every finding still open is planned (§5). A re-check
+   whose findings led to a fix is never the last one: those fixes are new code
+   too, and the next re-check is what shows that they are finished. A re-check
+   is always a fresh agent, as the survey is, however small the fixes are. The
+   main agent wrote or merged them, so it is the one reader who cannot see them.
 
 8. **The index goes back to the user, with every accepted line staged.** The
    user has read every line of an accepted change, so it is staged, even where
@@ -390,9 +394,10 @@ proposal, its `reason` says why. A finding with no entry is open work (§5,
 A changeset of one file, under about 100 changed lines, may skip the
 orchestration. The main agent then surveys and edits itself, and still writes
 every file and every patch, with `b1` as its one batch. It says so in the
-report. Nothing else skips it. Time, cost or a budget is not a reason: a run
-that cannot afford the survey says so at the top of its report and is incomplete
-(§8).
+report. Nothing else skips it. A changeset of several files skips nothing
+however few lines it changes, and a small fix still gets its editor (step 5) and
+its re-check (step 7). Time, cost or a budget is not a reason: a run that cannot
+afford the survey says so at the top of its report and is incomplete (§8).
 
 ### 3.1 What each survey agent runs on its batch
 
