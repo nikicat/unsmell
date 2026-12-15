@@ -13,8 +13,9 @@ It reads what you have changed (unstaged, staged and untracked) and checks it
 against a catalog of smells in a few families: duplication and repeated facts,
 blind types and unnamed values, functions and files that do too much, missing
 receivers and misplaced rules, unparsed input, generic machinery written inline,
-and docs that restate the code instead of linking its design decision. The full
-list is the catalog, SKILL.md §4.
+docs that restate the code instead of linking its design decision, and docs that
+miss, leak or loop through the project's domain model. The full list is the
+catalog, SKILL.md §4.
 
 ## How it finds them
 
@@ -24,6 +25,9 @@ list is the catalog, SKILL.md §4.
   its lines do (§3.1, "Role pass").
 - **Docs from the design.** A doc links its item to the design decision in your
   ADRs or design docs (§3.1, "A doc carries the design" and "Design link").
+- **Names from the domain model.** Code and docs use the terms your glossary or
+  domain types define, the definitions form no cycle, and no doc names its users
+  or reaches a thing by a path of others (§3.1, "Domain model").
 - **Fresh eyes.** The survey runs in fresh subagents, one per batch of related
   files, plus one that looks across batches (§3.0).
 

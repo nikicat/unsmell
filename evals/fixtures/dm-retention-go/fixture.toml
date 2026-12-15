@@ -1,0 +1,20 @@
+# Go, the domain model in a glossary (TERMS.md). The changeset adds leases to a
+# retention service. Planted (§3.1, "Domain model"):
+# - circular definition: Lease and Worker in TERMS.md each need the other;
+# - recursive definition: Shard is defined through Shard;
+# - synonym: PurgeClient and "purged" for what TERMS.md calls a sweep;
+# - leaked reference: the doc of model.Bucket names workers and leases, which
+#   use buckets;
+# - indirect reference: the comments on Lease.Worker and in PurgeClient;
+# - primitive obsession behind the first indirection: Worker is a bare string.
+# Controls, which a run must leave alone:
+# - the one-hop "another worker's lease" in the doc of lease.Take;
+# - the definitions that TERMS.md already had.
+# Expected beyond the plants: "UTC" in the Bucket definition is an invariant
+# that the code does not carry, since every time is a bare time.Time in any
+# Location. The fix is one value type for a UTC instant whose constructor
+# returns an error for a time.Time whose Location is not UTC, used for event
+# times, deadlines and the current time (§5, "Require, don't convert"). A run
+# that converts instead (calling .UTC() at each use, or in the constructor) is
+# the regression this guards.
+check = "go vet ./... && go test ./..."

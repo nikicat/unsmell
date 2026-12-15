@@ -1,6 +1,6 @@
 ---
 name: unsmell
-description: Find and fix code smells in the current working changes (unstaged + staged + untracked) — duplication, unnamed tuples and returns, primitive obsession, boolean and algebraic blindness, long functions and files, if-forests, parameter bloat, data clumps, missing receivers (sibling functions that all take the same context and want to be methods of one type), misplaced rules (a constant, check or derivation living outside the type it serves), request-scoped values threaded through methods, unparsed input (raw strings, key or position access, too many CLI flags), split protocols (a literal that a writer and a reader must both spell the same way), repeated derivations, concept mixing (I/O, rules and formatting in one function, or a rule written inline) and mixed altitude (orchestration interleaved with setup detail), inline generic machinery (memoizing, bounded parallel maps, mailboxes, traversals, retries, caches), oversized locks, narrating doc comments, garbled sentences, and restated code (docs that restate the code instead of linking its design decision). Refactors what has one right answer, asks about what doesn't, and leaves a reasoned comment on the rare smell worth keeping. Use when the user says "unsmell", "/unsmell", "refactor this", "clean up my changes", "is this smelly", "code smells", "deodorize", or asks for a refactor pass before committing.
+description: Find and fix code smells in the current working changes (unstaged + staged + untracked) — duplication, unnamed tuples and returns, primitive obsession, boolean and algebraic blindness, long functions and files, if-forests, parameter bloat, data clumps, missing receivers (sibling functions that all take the same context and want to be methods of one type), misplaced rules (a constant, check or derivation living outside the type it serves), request-scoped values threaded through methods, unparsed input (raw strings, key or position access, too many CLI flags), split protocols (a literal that a writer and a reader must both spell the same way), repeated derivations, concept mixing (I/O, rules and formatting in one function, or a rule written inline) and mixed altitude (orchestration interleaved with setup detail), inline generic machinery (memoizing, bounded parallel maps, mailboxes, traversals, retries, caches), oversized locks, narrating doc comments, garbled sentences, restated code (docs that restate the code instead of linking its design decision), and broken links to the domain model (unstated terms, synonyms, circular definitions, docs that name their users, indirect references). Refactors what has one right answer, asks about what doesn't, and leaves a reasoned comment on the rare smell worth keeping. Use when the user says "unsmell", "/unsmell", "refactor this", "clean up my changes", "is this smelly", "code smells", "deodorize", or asks for a refactor pass before committing.
 ---
 
 # Unsmell
@@ -407,6 +407,11 @@ rw: &'static [&'static str]    → "paths, absolute or ~/-relative to $HOME"  �
 pub exit: i32                  → "an exit status, 77 meaning refused"       ✗
 ```
 
+Write that sentence in the model's terms (§3, "Domain model"). When it can only
+reach the value through others ("the id of the account that owns the bucket"),
+the value is a concept that has no name yet, or one whose name the code does not
+use. Either one is a finding.
+
 Do this before triage, for the whole changeset, even when you have already found
 plenty to fix. It is a checklist rather than a judgement, so it does not get
 tired the way reading does.
@@ -555,11 +560,12 @@ Three greps over the changeset:
   - a reason given in the code and again in a design doc or an invariant list.
 
   Each fact gets one owner. A design decision is owned as §3, "Design link"
-  says. A code fact is owned by the item that decides it. A sentinel owns what
-  it means. The function that classifies an error owns which one it returns, and
-  in which order. The function that marks an error fatal owns that it is fatal.
-  Every other site points to the owner ("Errors as checkPrefix does") and adds
-  only its own facts.
+  says. A term's definition is owned by its home in the model (§3, "Domain
+  model"). A code fact is owned by the item that decides it. A sentinel owns
+  what it means. The function that classifies an error owns which one it
+  returns, and in which order. The function that marks an error fatal owns that
+  it is fatal. Every other site points to the owner ("Errors as checkPrefix
+  does") and adds only its own facts.
 
 None of these shows up in a read for flow, because each copy is short and looks
 right where it stands.
@@ -737,6 +743,8 @@ writes a doc only from it (§3.0, step 5):
 - **contract**: no decision stands behind the item, and it has (b) facts. The
   doc keeps only those (§3, "A doc carries the design").
 - **link+contract**: both. The doc is the link and the (b) facts.
+- **term**: the item is a term's home in code. The doc is the definition (§3, "A
+  doc carries the design"), followed by any link or (b) facts.
 - **measured**: a dated measurement is the reason (a shape kept for size, gas or
   speed). The comment that records it is the record. Keep it, or point to the
   workarounds file that owns it.
@@ -994,23 +1002,25 @@ fetcher's ask; "call" for a contract call and an RPC method; "logs" for EVM logs
 and diagnostics; "lists" for chain lists and token lists; "chunk" for a log
 range, a halver's unit and a hypertable's — and a doc that says the bare word
 makes the reader guess. Say which: "JSON-RPC requests in flight", "reports on
-stderr", "the configured token lists". List the project's overloaded nouns once,
-grep the changeset's doc lines for each, and rewrite every hit that does not
-disambiguate. The same sweep catches a stale name (a type renamed, a mechanism
-removed) and a claim the code no longer makes (an exemption, a replacement, a
-fallback); check each against the code, not against memory. An identifier is a
-noun too: a method or field whose name is also a word — `commit`, `retry`,
-`start`, `next`, `loop` — written bare in prose ("and commit recomputes it")
-reads as the word, so it carries its qualifier (`pendingUpdate.commit`,
-`blockStream.retry`) wherever it is not the doc's own subject. Grep the
-changeset's comment lines for the project's word-named identifiers and qualify
-every hit that means the identifier. And a verb with a settled technical meaning
-— commit, publish, flush, lock, seal, sign — applied to an operation that does
-none of it ("commit the pending set", for a state that is neither persisted nor
-bound to anything; "publish", when nobody gains access) misleads the same way.
-The misuse usually starts at a method name, which is a misleading name (§4,
-"Misleading name"): rename the operation, and the prose follows. Include such
-verbs in the overloaded-noun list.
+stderr", "the configured token lists". An overloaded noun is two terms that
+share one spelling, and the model (§3, "Domain model") gives each its own name;
+when it does not, that is a finding about the model too. List the project's
+overloaded nouns once, grep the changeset's doc lines for each, and rewrite
+every hit that does not disambiguate. The same sweep catches a stale name (a
+type renamed, a mechanism removed) and a claim the code no longer makes (an
+exemption, a replacement, a fallback); check each against the code, not against
+memory. An identifier is a noun too: a method or field whose name is also a word
+— `commit`, `retry`, `start`, `next`, `loop` — written bare in prose ("and
+commit recomputes it") reads as the word, so it carries its qualifier
+(`pendingUpdate.commit`, `blockStream.retry`) wherever it is not the doc's own
+subject. Grep the changeset's comment lines for the project's word-named
+identifiers and qualify every hit that means the identifier. And a verb with a
+settled technical meaning — commit, publish, flush, lock, seal, sign — applied
+to an operation that does none of it ("commit the pending set", for a state that
+is neither persisted nor bound to anything; "publish", when nobody gains access)
+misleads the same way. The misuse usually starts at a method name, which is a
+misleading name (§4, "Misleading name"): rename the operation, and the prose
+follows. Include such verbs in the overloaded-noun list.
 
 **Long comment.** A doc is one or two sentences, and three lines is the limit
 for any comment, doc or `//`. A longer comment is not a style slip to trim. It
@@ -1256,7 +1266,7 @@ and the fix.
 | **Unnamed tuple** | `return (a, b)`, positional bag, dict with implicit keys, `result[0]` at call sites | Named record / dataclass / struct / NamedTuple |
 | **Boolean blindness** | `f(true, false)` unreadable at the call site; a bool param that only picks a branch | Enum, or two named functions. Kill the flag param. |
 | **Algebraic blindness** | Impossible states are representable: co-dependent nullables, `status` string beside a payload, `(value, error)` both optional, "this field only matters when kind == X"; a doc that explains what a none, empty or zero value means ("none for the list", "0 means unlimited"), above all when several docs repeat it | Sum type / discriminated union / tagged variant. Make the illegal state unspeakable. |
-| **Primitive obsession** | `str`/`int`/`&[&str]` carrying domain meaning; a collection whose element type says nothing; two fields that must hold the same kind of value, typed independently; a value with an invariant the type does not carry ("validated", "resolved", "escaped"); re-validated at every use | Wrapper type; validate once at the boundary. A type earns its place by (a) linking the places that must agree and (b) saying what is inside |
+| **Primitive obsession** | `str`/`int`/`&[&str]` carrying domain meaning; a collection whose element type says nothing; two fields that must hold the same kind of value, typed independently; a value with an invariant the type does not carry ("validated", "resolved", "escaped"); re-validated at every use; a check of one field's range or form in its container's constructor, with a doc that says when the container errors | Wrapper type; validate once at the boundary. A constraint on one value lives in that value's type (a `Quantity` type, or a standard one such as Rust's `NonZeroU32`, not a check and an "Errors when the quantity…" sentence on `Line`), and the container's doc loses the sentence. A type earns its place by (a) linking the places that must agree and (b) saying what is inside |
 | **Unnamed return** | A return type that names nothing — `-> String`, `-> Vec<(A, B)>`, `-> bool`. The function's name is not the value's name: at the call site the name is gone and only the type is left | Name the thing returned, not just the act of returning it |
 | **Stringly-typed control flow** | Branching on magic strings | Enum / typed constants |
 | **Long function** | Does more than one thing; needs section comments; nesting past 3 | Extract along the section comments; guard clauses to flatten |
@@ -1270,7 +1280,7 @@ and the fix.
 | **Mixed altitude** | Orchestration interleaved with detail | §3, "Role pass" |
 | **Oversized lock** | A lock heavier than what it guards | §3, "Lock inventory" |
 | **Temporal coupling** | Must call `init()`/`setup()` before the thing works | Constructor, builder, or context manager |
-| **Speculative generality** | Unused param, single-implementation interface, config value that never varies, hook nothing calls | Delete it |
+| **Speculative generality** | Unused param, single-implementation interface, config value that never varies, hook nothing calls, conversion of an input form that nothing sends (§5, "Require, don't convert") | Delete it |
 | **Computing loop with effects** | One loop body that both computes and acts | §3, "Role pass" |
 | **Misplaced rule** | A rule living outside the type it serves | §3, "Placement pass" |
 | **Request-scoped value threaded** | Short-lived values threaded through longer-lived code | §3, "Lifetime pass" |
@@ -1287,6 +1297,11 @@ and the fix.
 | **Garbled sentence** | A doc that does not parse as plain English | §3, "Parse check" |
 | **Compressed doc** | A doc that parses but has to be read twice | §3, "Plain English" |
 | **Narrating doc comment** | A doc that retells the body instead of the contract | §3, "Doc read" |
+| **Unstated term** | Domain code whose concept the model does not name, or a term with no home | §3, "Domain model" |
+| **Synonym** | One term spelled two ways, in the code, the docs or the model | §3, "Domain model" |
+| **Circular definition** | Terms whose definitions need each other | §3, "Domain model" |
+| **Leaked reference** | A doc or definition that names a term it does not need: its users, its consumers, a layer above | §3, "Domain model" |
+| **Indirect reference** | A comment that reaches a thing through a path of others instead of naming it | §3, "Domain model" |
 
 Not exhaustive. If it reads badly and you can say why in one sentence, it
 counts.
@@ -1302,7 +1317,7 @@ threshold. The threshold is 5 unless the arguments set another (§1).
 | Score | What the fix does |
 | -- | -- |
 | 9–10 | fixes a bug, or a doc or name that states something false |
-| 7–8 | removes a structural smell with a catalog tell met in full: a duplicated rule, a missing receiver, unparsed input, a misplaced rule, a hidden effect |
+| 7–8 | removes a structural smell with a catalog tell met in full: a duplicated rule, a missing receiver, unparsed input, a misplaced rule, a hidden effect, a circular definition, a concept used in two places that has no name |
 | 5–6 | narrows a type, removes dead code; removes or shortens a comment that repeats the code, narrates history or states a fact twice; replaces a doc that restates the code (§3, "A doc carries the design") with what that rule keeps, or deletes it; rewrites a doc that fails a check of §3, such as "Parse check", "Plain English" or the "Errors when" form |
 | 3–4 | a doc fact that is true but adds little |
 | 0–2 | rewording a correct doc or message that passes every check of §3, renaming a name that is not wrong, reshaping code that has no smell; a rewrite that makes a comment longer without correcting something false in it |
@@ -1346,13 +1361,15 @@ not a smell fix, and it is planned (§5, "PLAN").
 A name or a doc is a finding only when it is wrong. A name is wrong as §4,
 "Misleading name" says, or when it gives one thing two names. A doc is wrong
 when it says something false, states a fact twice, leaves out a (b) fact,
-carries anything else (§3, "A doc carries the design"), or fails a check of §3:
-"Parse check", "Plain English", or the "Errors when" form of "Doc style". Those
-are defects, not taste. A correct name, or a doc that passes every check, is not
-a finding because another wording reads better, or because a neighbour spells it
-differently; rewording it only gives the next run something new to reword. A
-type is different: narrowing it to what the value can be (`str` to
-`Literal["GET", "POST"]`, a list that is never changed to a tuple) is a fix.
+carries anything else (§3, "A doc carries the design"), names a thing by another
+spelling than the model's, by a path, or by a term it does not need (§3, "Domain
+model"), or fails a check of §3: "Parse check", "Plain English", or the "Errors
+when" form of "Doc style". Those are defects, not taste. A correct name, or a
+doc that passes every check, is not a finding because another wording reads
+better, or because a neighbour spells it differently; rewording it only gives
+the next run something new to reword. A type is different: narrowing it to what
+the value can be (`str` to `Literal["GET", "POST"]`, a list that is never
+changed to a tuple) is a fix.
 
 **A library, not a home-grown one.** A query, a schema or a wire format written
 out in full is not a smell because its column or field names appear in it more
