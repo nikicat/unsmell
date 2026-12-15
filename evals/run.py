@@ -498,8 +498,15 @@ class Round(BaseModel):
 
     @property
     def settled(self) -> bool:
-        """True if the round changed nothing, or its last re-check found nothing it would change. False otherwise."""
-        return self.added == self.removed == 0 or (self.skill_run is not None and self.skill_run.rechecks.settled)
+        """True if the round's skill run settled by its re-checks, or, for a round with no skill run record, if the
+        round changed nothing. False otherwise.
+
+        A skill run that changed nothing has not settled: it may have left its fixes as patches. Every fixture plants
+        smells, so a skill run with nothing to fix has failed too.
+        """
+        if self.skill_run is not None:
+            return self.skill_run.rechecks.settled
+        return self.added == self.removed == 0
 
     def __str__(self) -> str:
         return (
