@@ -25,8 +25,9 @@ repos keep each round's tree at `refs/rounds/N`, with no branches, and their
 reports still load.
 
 The runs use their own Claude config in `~/.cache/unsmell-eval/config`. It has
-no CLAUDE.md, hooks or plugins, so that only the skill steers the result. Link
-your login into it once:
+no CLAUDE.md, hooks or plugins, and the run excludes the CLAUDE.md files of the
+directories above its repo, such as `~/.claude/CLAUDE.md`, so that only the
+skill steers the result. Link your login into it once:
 
 ```sh
 mkdir -p ~/.cache/unsmell-eval/config

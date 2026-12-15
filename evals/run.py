@@ -559,6 +559,20 @@ class Reply(BaseModel, frozen=True):
     is_error: bool = False
 
 
+def outside_memory(cwd: Path | None) -> list[str]:
+    """Returns the flags that keep claude from loading the CLAUDE.md files of the directories above cwd.
+
+    Claude Code reads CLAUDE.md, CLAUDE.local.md and .claude/CLAUDE.md in every directory above the one it runs in,
+    whatever CLAUDE_CONFIG_DIR says. A run's repo lives under the home directory, whose .claude/CLAUDE.md holds the
+    user's own rules, such as never committing, so only the excludes keep the run steered by the skill alone.
+    """
+    if cwd is None:
+        return []
+    names = ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md")
+    excludes = [str(d / n) for d in cwd.resolve().parents for n in names]
+    return ["--settings", json.dumps({"claudeMdExcludes": excludes})]
+
+
 def claude(*args: str, prompt: str | None = None, cwd: Path | None = None, log: Path | None = None) -> Reply:
     """Runs headless claude under the eval config and returns its reply.
 
@@ -570,7 +584,7 @@ def claude(*args: str, prompt: str | None = None, cwd: Path | None = None, log: 
     Errors when claude exits non-zero, its stdout is not a JSON reply, or the reply has is_error.
     """
     out = subprocess.run(
-        ["claude", "-p", "--output-format", "json", "--no-session-persistence", *args],
+        ["claude", "-p", "--output-format", "json", "--no-session-persistence", *outside_memory(cwd), *args],
         input=prompt,
         stdin=None if prompt else subprocess.DEVNULL,
         cwd=cwd,
