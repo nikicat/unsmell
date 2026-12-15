@@ -1373,14 +1373,16 @@ reaches the working branch until every commit is approved or dropped.
    is nothing to fold or drop, this step is skipped.
 
    ```sh
-   GIT_SEQUENCE_EDITOR="sed -i -E '/^(pick|fixup) <short-sha> /s/^[a-z]+/drop/; /^fixup [0-9a-f]+ fixup! <subject>$/s/^fixup/drop/'" \
+   GIT_SEQUENCE_EDITOR="sed -i -E '/^(pick|fixup( -[cC])?) <short-sha> /s/^[a-z]+( -[cC])?/drop/; /^fixup( -[cC])? [0-9a-f]+ (# )?(fixup|amend)! <subject>( # empty)?$/s/^fixup( -[cC])?/drop/'" \
      git -c commit.gpgsign=false rebase -i --autosquash --exec "<hooks and commit check>" "$work"
    ```
 
-   A rejected commit is dropped, never reverted in place. A `fixup!` that held
-   its revert would squash into an empty commit, and the rebase would stop
-   there. A later commit that needed the dropped one fails its check here and is
-   made again.
+   Git writes each line of the todo list as `pick <sha> # <subject>`, and an
+   `amend!` commit as `fixup -C <sha> # amend! <subject>`. The script matches
+   both forms. A rejected commit is dropped, never reverted in place. A `fixup!`
+   that held its revert would squash into an empty commit, and the rebase would
+   stop there. A later commit that needed the dropped one fails its check here
+   and is made again.
 
 2. **Merge and sign once.** One merge commit brings the series into the working
    branch, and it is the only commit of the run that is signed:
@@ -1695,12 +1697,14 @@ is a miss you will be told about later.
 `git diff HEAD` adds or changes, plus every line of an untracked file. A smell
 on them is fixed, together with its root cause wherever that lives (§6). A smell
 on other lines of a touched file, which is not the cause of a smell on changed
-lines, is planned (§5), not fixed. Otherwise each fix outside the diff becomes
-changed lines for the next run, the next run surveys its whole file, and the
-scope grows every run instead of settling. A path or module that the user names
-(§1) restricts the changeset and leaves this rule as it is. Only "the whole
-file", "this module" or "the repo" makes every line of what it names a changed
-line.
+lines, is planned (§5), not fixed. An old line that a smell on changed lines
+comes from is that root cause, not another smell. For example, a new method that
+parses a raw string because an old field still holds one is fixed by typing the
+old field. Otherwise each fix outside the diff becomes changed lines for the
+next run, the next run surveys its whole file, and the scope grows every run
+instead of settling. A path or module that the user names (§1) restricts the
+changeset and leaves this rule as it is. Only "the whole file", "this module" or
+"the repo" makes every line of what it names a changed line.
 
 **Every finding ends in a bucket.** Every finding lands in exactly one of the
 buckets above. That covers the survey agents' findings, the cross-file agent's,
