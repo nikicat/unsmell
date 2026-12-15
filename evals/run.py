@@ -41,6 +41,7 @@ CHANGING = {"FIX", "ASK", "KEEP"}  # the decisions of SKILL.md §5 that edit the
 SKILL_MD = SKILL_REPO / "skills" / "unsmell" / "SKILL.md"
 CACHE = Path.home() / ".cache" / "unsmell-eval"
 CONFIG = CACHE / "config"
+BASE_BRANCH = "main"  # holds the fixture's base in the run's repo
 ALLOWED = [
     "Read",
     "Edit",
@@ -75,6 +76,27 @@ ALLOWED = [
 
 def git(repo: Path, *args: str, env: Mapping[str, str] | None = None) -> str:
     return subprocess.run(["git", "-C", str(repo), *args], check=True, text=True, capture_output=True, env=env).stdout
+
+
+def rev_parse(repo: Path, rev: str) -> str:
+    """Returns the object name that rev names in repo."""
+    return git(repo, "rev-parse", rev).strip()
+
+
+def head_holds(repo: Path, tree: str) -> bool:
+    """Checks whether HEAD's tree is tree."""
+    return rev_parse(repo, "HEAD^{tree}") == tree
+
+
+def init_repo(path: Path) -> Path:
+    """Creates a git repo at path, on the branch BASE_BRANCH, that commits as the eval, and returns path."""
+    path.mkdir(parents=True)
+    git(path, "init", "-q", "-b", BASE_BRANCH)
+    git(path, "config", "user.email", "eval@unsmell")
+    git(path, "config", "user.name", "unsmell eval")
+    # The round commits are scratch state, so they must not trigger the user's signing setup.
+    git(path, "config", "commit.gpgsign", "false")
+    return path
 
 
 def snapshot(repo: Path) -> str:
@@ -198,12 +220,7 @@ class Fixture(BaseModel, frozen=True):
 
     def materialize(self, repo: Path) -> None:
         """Creates a git repo at repo whose HEAD is the fixture's base and whose working tree is its head."""
-        repo.mkdir(parents=True)
-        git(repo, "init", "-q", "-b", "main")
-        git(repo, "config", "user.email", "eval@unsmell")
-        git(repo, "config", "user.name", "unsmell eval")
-        # The round commits are scratch state, so they must not trigger the user's signing setup.
-        git(repo, "config", "commit.gpgsign", "false")
+        init_repo(repo)
         match self.origin:
             case Commit(source=source, rev=rev):
                 copy_tree(source, f"{rev}^", repo)
@@ -298,19 +315,28 @@ class RunRound:
             shutil.move(record, self.record)
             git(self.run.repo, "worktree", "prune")  # editors' worktrees the skill left behind
 
-    def tag(self, tree: str) -> None:
-        """Keeps tree as the round's result, at refs/rounds/n and at the branch round-n in the repo.
+    @property
+    def ref(self) -> str:
+        """The ref in the run's repo that holds the round's result."""
+        return f"refs/rounds/{self.n}"
 
-        The result is HEAD when HEAD holds tree, which it does when the skill committed its series, so the rounds
-        and the skill's commits form one history. Otherwise it is a new commit of tree on top of HEAD.
+    @property
+    def branch(self) -> str:
+        """The branch in the run's repo that holds the round's result."""
+        return f"round-{self.n}"
+
+    def tag(self, tree: str) -> None:
+        """Keeps tree as the round's result, at ref and at branch in the repo.
+
+        The result is HEAD itself when HEAD's tree is tree, and otherwise a new commit of tree on top of HEAD.
         """
         repo = self.run.repo
-        commit = git(repo, "rev-parse", "HEAD").strip()
-        if git(repo, "rev-parse", "HEAD^{tree}").strip() != tree:
+        commit = rev_parse(repo, "HEAD")
+        if not head_holds(repo, tree):
             subject = "round 0: the changeset under review" if self.n == 0 else f"round {self.n}: left uncommitted"
             commit = git(repo, "commit-tree", tree, "-p", commit, "-m", subject).strip()
-        git(repo, "update-ref", f"refs/rounds/{self.n}", commit)
-        git(repo, "branch", "-f", f"round-{self.n}", commit)
+        git(repo, "update-ref", self.ref, commit)
+        git(repo, "branch", "-f", self.branch, commit)
 
     def rechecks(self) -> tuple[int, int]:
         """Returns how many re-checks the round's skill run made, and how many findings of the last one it would
@@ -328,7 +354,7 @@ class RunRound:
 
     def patch(self) -> str:
         """Returns the binary diff of what the round changed."""
-        return git(self.run.repo, "diff", "--binary", f"refs/rounds/{self.n - 1}", f"refs/rounds/{self.n}")
+        return git(self.run.repo, "diff", "--binary", self.run.round(self.n - 1).ref, self.ref)
 
 
 class Round(BaseModel):
@@ -483,7 +509,7 @@ def evaluate(fixture: Fixture, args: str) -> Report:
         cost = run_skill(rnd, args)
         rnd.keep_record()
         tree = snapshot(run.repo)
-        series = git(run.repo, "rev-list", "--reverse", "main..HEAD").split()
+        series = git(run.repo, "rev-list", "--reverse", f"{BASE_BRANCH}..HEAD").split()
         deltas: list[Delta] = []
         reversals = rework = 0
         prev = head
@@ -505,7 +531,7 @@ def evaluate(fixture: Fixture, args: str) -> Report:
                 check=fixture.run_check(run.repo).returncode == 0,
                 tree=tree,
                 commits=len(series),
-                committed=bool(series) and git(run.repo, "rev-parse", "HEAD^{tree}").strip() == tree,
+                committed=bool(series) and head_holds(run.repo, tree),
                 rechecks=rechecks,
                 open=still_open,
             )

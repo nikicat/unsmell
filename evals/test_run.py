@@ -8,17 +8,11 @@
 import tempfile
 from pathlib import Path
 
-from run import CACHE, Delta, RunDir, git, snapshot
-
-
-def new_repo(path: Path) -> Path:
-    path.mkdir()
-    git(path, "init", "-q")
-    return path
+from run import CACHE, Delta, RunDir, git, init_repo, rev_parse, snapshot
 
 
 def test_reversal(root: Path) -> None:
-    repo = new_repo(root / "edit")
+    repo = init_repo(root / "edit")
     f = repo / "a.py"
     f.write_text("x = compute_once()\n")
     t0 = snapshot(repo)
@@ -35,7 +29,7 @@ def test_reversal(root: Path) -> None:
 
 
 def test_delete_then_restore(root: Path) -> None:
-    repo = new_repo(root / "delete")
+    repo = init_repo(root / "delete")
     f = repo / "a.py"
     f.write_text("x = compute_once()\n")
     t0 = snapshot(repo)
@@ -49,19 +43,16 @@ def test_delete_then_restore(root: Path) -> None:
 
 def test_tag(root: Path) -> None:
     run = RunDir(root / "tag")
-    run.path.mkdir()
-    repo = new_repo(run.repo)
-    git(repo, "config", "user.name", "t")
-    git(repo, "config", "user.email", "t@t")
-    git(repo, "config", "commit.gpgsign", "false")
+    repo = init_repo(run.repo)
     git(repo, "commit", "-q", "--allow-empty", "-m", "base")
-    head = git(repo, "rev-parse", "HEAD").strip()
-    run.round(1).tag(git(repo, "rev-parse", "HEAD^{tree}").strip())
-    assert git(repo, "rev-parse", "round-1").strip() == head, "a committed round is HEAD itself"
+    head = rev_parse(repo, "HEAD")
+    first, second = run.round(1), run.round(2)
+    first.tag(rev_parse(repo, "HEAD^{tree}"))
+    assert rev_parse(repo, first.branch) == head, "a committed round is HEAD itself"
     (repo / "a.py").write_text("x = 1\n")
-    run.round(2).tag(snapshot(repo))
-    assert git(repo, "rev-parse", "refs/rounds/2^").strip() == head, "an uncommitted round sits on HEAD"
-    assert git(repo, "rev-parse", "round-2").strip() == git(repo, "rev-parse", "refs/rounds/2").strip()
+    second.tag(snapshot(repo))
+    assert rev_parse(repo, f"{second.ref}^") == head, "an uncommitted round sits on HEAD"
+    assert rev_parse(repo, second.branch) == rev_parse(repo, second.ref)
 
 
 if __name__ == "__main__":
