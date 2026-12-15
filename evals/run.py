@@ -13,6 +13,7 @@ import hashlib
 import itertools
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -21,8 +22,9 @@ from collections.abc import Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
+from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, NamedTuple, Self
+from typing import Annotated, ClassVar, NamedTuple, Self
 
 import yaml
 from pydantic import (
@@ -38,11 +40,30 @@ from pydantic import (
 )
 
 SKILL_REPO = Path(__file__).resolve().parent.parent
-CHANGING = {"FIX", "ASK", "KEEP"}  # the decisions of SKILL.md §5 that edit the code
 SKILL_MD = SKILL_REPO / "skills" / "unsmell" / "SKILL.md"
 CACHE = Path.home() / ".cache" / "unsmell-eval"
 CONFIG = CACHE / "config"
 BASE_BRANCH = "main"  # holds the fixture's base in the run's repo
+
+
+class Decision(StrEnum):
+    """The bucket that the skill's triage puts a finding in (SKILL.md §5)."""
+
+    FIX = "FIX"
+    ASK = "ASK"
+    KEEP = "KEEP"
+    PLAN = "PLAN"
+    SKIP = "SKIP"
+    DISCARD = "DISCARD"
+
+    @property
+    def edits_code(self) -> bool:
+        """True if the decision edits the code, as KEEP does with its comment. False otherwise."""
+        return self in {Decision.FIX, Decision.ASK, Decision.KEEP}
+
+
+# The skill run stops after this many re-checks and plans every finding still open (SKILL.md §3.0, step 7).
+RECHECK_CAP = 3
 ALLOWED = [
     "Read",
     "Edit",
@@ -294,7 +315,7 @@ class Decided(BaseModel):
     """A finding or a decisions.yaml entry of a skill run (SKILL.md §3.0), read only for its decision."""
 
     id: str
-    decision: str | None = None
+    decision: Decision | None = None
 
 
 class FindingsFile(BaseModel):
@@ -302,6 +323,76 @@ class FindingsFile(BaseModel):
 
 
 Decisions = TypeAdapter(list[Decided])
+
+
+class Rechecks(BaseModel, frozen=True):
+    """The re-checks of one skill run (SKILL.md §3.0, step 7)."""
+
+    made: int
+    would_change: int  # the number of findings of the last re-check that would still change the code
+
+    @property
+    def settled(self) -> bool:
+        """True if a re-check was made and the last one found nothing it would change. False otherwise."""
+        return self.made > 0 and self.would_change == 0
+
+
+@dataclass(frozen=True)
+class SkillRun:
+    """The directory of one skill run (SKILL.md §3.0)."""
+
+    RECHECK: ClassVar[re.Pattern[str]] = re.compile(r"recheck-(\d+)")  # the stem of a re-check's findings file
+
+    path: Path
+
+    @property
+    def decisions_file(self) -> Path:
+        return self.path / "decisions.yaml"
+
+    def findings_files(self) -> list[Path]:
+        """Returns the skill run's findings files, ordered by name."""
+        return sorted((self.path / "findings").glob("*.yaml"))
+
+    def recheck_files(self) -> list[Path]:
+        """Returns the findings files of the skill run's re-checks, in the order it made them."""
+        numbered = {int(m[1]): p for p in self.findings_files() if (m := self.RECHECK.fullmatch(p.stem))}
+        return [numbered[n] for n in sorted(numbered)]
+
+    def fix_patch(self, change: str) -> Path:
+        """Returns the path of the patch that the skill run wrote for the change with the given id."""
+        return self.path / "fixes" / f"{change}.patch"
+
+    def decisions(self) -> dict[str, Decision]:
+        """Returns the final decision of each finding that decisions.yaml decides.
+
+        Errors with ValidationError when decisions.yaml is not a list of entries.
+        """
+        entries = Decisions.validate_python(yaml.safe_load(self.decisions_file.read_text()) or [])
+        return {e.id: e.decision for e in entries if e.decision}
+
+    def rechecks(self) -> Rechecks:
+        """Counts the skill run's re-checks, and the findings of the last one that would still change the code.
+
+        A finding counts by its decisions.yaml entry. A finding with no entry counts by the re-check's own proposal.
+        After RECHECK_CAP re-checks, a PLAN entry counts by the proposal too.
+
+        Errors with ValidationError when a re-check file or decisions.yaml does not hold findings or entries.
+        """
+        files = self.recheck_files()
+        if not files:
+            return Rechecks(made=0, would_change=0)
+        decided = self.decisions()
+        capped = len(files) >= RECHECK_CAP
+        last = FindingsFile.model_validate(yaml.safe_load(files[-1].read_text()) or {}).findings
+
+        def would_change(finding: Decided) -> bool:
+            proposed = finding.decision
+            final = decided.get(finding.id, proposed)
+            if capped and final is Decision.PLAN:
+                final = proposed
+            return final is not None and final.edits_code
+
+        return Rechecks(made=len(files), would_change=sum(map(would_change, last)))
 
 
 @dataclass(frozen=True)
@@ -327,6 +418,10 @@ class RunRound:
     def record(self) -> Path:
         """The path that holds the round's skill run directories (§3.0 of SKILL.md)."""
         return self.run.path / f"round-{self.n}"
+
+    def skill_runs(self) -> list[SkillRun]:
+        """Returns the round's skill runs that got as far as decisions.yaml, oldest first."""
+        return [s for p in sorted(self.record.glob("*")) if (s := SkillRun(p)).decisions_file.exists()]
 
     def keep_record(self) -> None:
         """Moves the skill's record of the round, if it left one, out of the repo to record."""
@@ -358,27 +453,38 @@ class RunRound:
         git(repo, "update-ref", self.ref, commit)
         git(repo, "branch", "-f", self.branch, commit)
 
-    def rechecks(self) -> tuple[int, int]:
-        """Returns how many re-checks the round's skill run made, and how many findings of the last one it would
-        still change, by their final decision in decisions.yaml (SKILL.md §3.0, steps 4 and 7)."""
-        files = sorted(self.record.glob("*/findings/recheck-*.yaml"), key=lambda p: int(p.stem.rsplit("-", 1)[1]))
-        if not files:
-            return 0, 0
-        decided = {
-            e.id: e.decision
-            for d in self.record.glob("*/decisions.yaml")
-            for e in Decisions.validate_python(yaml.safe_load(d.read_text()) or [])
-        }
-        last = FindingsFile.model_validate(yaml.safe_load(files[-1].read_text()) or {}).findings
-        return len(files), sum(decided.get(f.id, f.decision) in CHANGING for f in last)
+    def rechecks(self) -> Rechecks:
+        """Returns the re-checks of the round's latest skill run, as SkillRun.rechecks counts them.
+
+        A round with no skill run made none.
+        """
+        return runs[-1].rechecks() if (runs := self.skill_runs()) else Rechecks(made=0, would_change=0)
 
     def patch(self) -> str:
         """Returns the binary diff of what the round changed."""
         return git(self.run.repo, "diff", "--binary", self.run.round(self.n - 1).ref, self.ref)
 
 
+class SkillRunOutcome(BaseModel):
+    """What the skill run of a round left: the commits of its series, and its re-checks."""
+
+    commits: int
+    # True if the series holds the whole result. False otherwise.
+    committed: bool
+    rechecks: Rechecks
+
+    def __str__(self) -> str:
+        return (
+            f"commits={self.commits}{'' if self.committed else ' (left uncommitted)'} "
+            f"rechecks={self.rechecks.made} would_change={self.rechecks.would_change}"
+        )
+
+
 class Round(BaseModel):
-    """One round's row in report.json. Rows from early runs lack the fields after round, which load as zero."""
+    """One round's row in report.json.
+
+    Rows from early runs lack the fields after round, which load as zero, or as None for skill_run.
+    """
 
     round: int
     cost_usd: float = 0.0
@@ -388,16 +494,16 @@ class Round(BaseModel):
     rework: int = 0
     check: bool = False
     tree: str = ""
-    # The fields below come from a single run of the skill (one round), and load as zero for older reports.
-    commits: int = 0  # the commits of the skill's series
-    committed: bool = False  # the series holds the whole result, with nothing left uncommitted
-    rechecks: int = 0  # the re-checks of SKILL.md §3.0, step 7 that the run made
-    open: int = 0  # findings of the last re-check that the run would still change
+    skill_run: SkillRunOutcome | None = None
+
+    @property
+    def settled(self) -> bool:
+        """True if the round changed nothing, or its last re-check found nothing it would change. False otherwise."""
+        return self.added == self.removed == 0 or (self.skill_run is not None and self.skill_run.rechecks.settled)
 
     def __str__(self) -> str:
         return (
-            f"round {self.round}: +{self.added} -{self.removed} commits={self.commits}"
-            f"{'' if self.committed else ' (left uncommitted)'} rechecks={self.rechecks} open={self.open} "
+            f"round {self.round}: +{self.added} -{self.removed}{f' {self.skill_run}' if self.skill_run else ''} "
             f"reversals={self.reversals} rework={self.rework} check={'ok' if self.check else 'FAIL'} "
             f"${self.cost_usd:.2f}"
         )
@@ -418,11 +524,8 @@ class Report(BaseModel):
     @computed_field
     @property
     def converged(self) -> bool:
-        """Checks whether the last round changed nothing, or its last re-check found nothing it would change."""
-        if self.error is not None or not self.rounds:
-            return False
-        last = self.rounds[-1]
-        return last.added == last.removed == 0 or (last.rechecks > 0 and last.open == 0)
+        """Checks whether the run ended without an error, on a settled round."""
+        return self.error is None and bool(self.rounds) and self.rounds[-1].settled
 
     @computed_field
     @property
@@ -528,7 +631,6 @@ def evaluate(fixture: Fixture, args: str) -> Report:
         tree = snapshot(run.repo)
         series = Series.read(run.repo, head)
         total = Delta.between(run.repo, head, tree)
-        rechecks, still_open = rnd.rechecks()
         report.rounds.append(
             Round(
                 round=rnd.n,
@@ -539,10 +641,11 @@ def evaluate(fixture: Fixture, args: str) -> Report:
                 rework=series.rework,
                 check=fixture.run_check(run.repo).returncode == 0,
                 tree=tree,
-                commits=len(series.commits),
-                committed=bool(series.commits) and head_holds(run.repo, tree),
-                rechecks=rechecks,
-                open=still_open,
+                skill_run=SkillRunOutcome(
+                    commits=len(series.commits),
+                    committed=bool(series.commits) and head_holds(run.repo, tree),
+                    rechecks=rnd.rechecks(),
+                ),
             )
         )
         rnd.tag(tree)
