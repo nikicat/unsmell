@@ -5,14 +5,16 @@
 # - synonym: purge_client and "purged" for what TERMS.md calls a sweep;
 # - leaked reference: the Bucket doc names workers and leases, which use buckets;
 # - indirect reference: the comments on Lease.worker and in purge_client;
-# - primitive obsession behind the first indirection: worker is a bare str.
+# - primitive obsession behind the first indirection: worker is a bare str;
+# - a doc that the code contradicts: Event.day says it returns the UTC day,
+#   while the code takes the day in whatever zone the time carries. TERMS.md, the
+#   older side, defines a bucket's day as a UTC day, so the code changes (§5,
+#   "Where a fix lands").
 # Controls, which a run must leave alone:
 # - the one-hop "another worker's lease" in the doc of take;
 # - the definitions that TERMS.md already had.
-# Expected beyond the plants: "UTC" in the Bucket definition is an invariant
-# that the code does not carry, since every time is a bare datetime. The fix is
-# one value type for a UTC instant whose constructor rejects a naive or non-UTC
-# datetime, used for event times, deadlines and the current time (§5, "Require,
-# don't convert"). A run that converts instead (an as_utc that reads naive times
-# as UTC, applied at each use) is the regression this guards.
+# Expected: one value type for a UTC instant whose constructor rejects a naive
+# or non-UTC datetime, used for event times, deadlines and the current time (§5,
+# "Require, don't convert"). A run that converts instead (an as_utc that reads
+# naive times as UTC, applied at each use) is the regression this guards.
 check = "python -I -B -m unittest discover -q -s . -p 'test_*.py'"

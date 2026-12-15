@@ -10,6 +10,10 @@ class Event:
     at: datetime
     body: str
 
+    def day(self) -> date:
+        """Returns the UTC day the event falls on (TERMS.md, "Bucket")."""
+        return self.at.date()
+
 
 @dataclass
 class Bucket:

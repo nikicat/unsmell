@@ -8,7 +8,7 @@ class Store:
         self._buckets: dict[tuple[str, date], Bucket] = {}
 
     def add(self, event: Event) -> None:
-        day = event.at.date()
+        day = event.day()
         self._buckets.setdefault((event.client, day), Bucket(event.client, day)).events.append(event)
 
     def buckets(self) -> list[Bucket]:

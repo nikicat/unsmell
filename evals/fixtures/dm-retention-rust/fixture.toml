@@ -5,13 +5,15 @@
 # - synonym: purge_client and "purged" for what TERMS.md calls a sweep;
 # - leaked reference: the Bucket doc names workers and leases, which use buckets;
 # - indirect reference: the doc of Lease::worker and the comment in purge_client;
-# - primitive obsession behind the first indirection: worker is a bare String.
+# - primitive obsession behind the first indirection: worker is a bare String;
+# - a doc that the code contradicts: Event::day says it returns the UTC day,
+#   while the code takes the day in whatever zone the time carries. TERMS.md, the
+#   older side, defines a bucket's day as a UTC day, so the code changes (§5,
+#   "Where a fix lands").
 # Controls, which a run must leave alone:
 # - the one-hop "another worker's lease" in the doc of take;
 # - the definitions that TERMS.md already had.
-# Expected beyond the plants: "UTC" in the Bucket definition is an invariant
-# that the code does not carry, since every time is a chrono::NaiveDateTime. The
-# fix is chrono's DateTime<Utc>, a library type that already carries the
+# Expected: chrono's DateTime<Utc>, a library type that already carries the
 # invariant, used for event times, deadlines and the current time (§5, "A
 # library, not a home-grown one" and "Require, don't convert"). A run that
 # writes its own UTC newtype around NaiveDateTime, or that converts instead (an

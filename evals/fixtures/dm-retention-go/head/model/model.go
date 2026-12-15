@@ -9,6 +9,12 @@ type Event struct {
 	Body   string
 }
 
+// Returns the UTC day the event falls on (TERMS.md, "Bucket").
+func (e Event) Day() time.Time {
+	y, m, d := e.At.Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, e.At.Location())
+}
+
 // The events of one client for one UTC day, which a worker drains once it holds
 // the client's lease (TERMS.md, "Bucket").
 type Bucket struct {

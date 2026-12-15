@@ -9,6 +9,13 @@ pub struct Event {
     pub body: String,
 }
 
+impl Event {
+    /// Returns the UTC day the event falls on (TERMS.md, "Bucket").
+    pub fn day(&self) -> NaiveDate {
+        self.at.date()
+    }
+}
+
 /// The events of one client for one UTC day, which a worker drains once it
 /// holds the client's lease (TERMS.md, "Bucket").
 #[derive(Debug, Clone, PartialEq, Eq)]

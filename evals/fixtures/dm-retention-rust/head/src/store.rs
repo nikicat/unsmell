@@ -11,7 +11,7 @@ pub struct Store {
 
 impl Store {
     pub fn add(&mut self, event: Event) {
-        let day = event.at.date();
+        let day = event.day();
         self.buckets
             .entry((event.client.clone(), day))
             .or_insert_with(|| Bucket {

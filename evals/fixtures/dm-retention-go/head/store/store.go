@@ -22,8 +22,7 @@ func New() *Store {
 }
 
 func (s *Store) Add(e model.Event) {
-	y, m, d := e.At.Date()
-	day := time.Date(y, m, d, 0, 0, 0, 0, e.At.Location())
+	day := e.Day()
 	k := key{e.Client, day}
 	b, ok := s.buckets[k]
 	if !ok {
