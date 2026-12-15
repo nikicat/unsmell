@@ -1,9 +1,10 @@
 # Evals
 
-These evals check that unsmell reaches a fixed point on its own. Running it
-again on its own output must change nothing, and no round may undo an earlier
-round. A skill that finds nothing would pass that test trivially, so the
-fixtures also measure whether real smells get fixed.
+These evals check that unsmell reaches a fixed point on its own. One run of the
+skill re-checks its own fixes until a re-check finds nothing it would change
+(SKILL.md §3.0, step 7), and no commit of its series may undo an earlier one. A
+skill that finds nothing would pass that test trivially, so the fixtures also
+measure whether real smells get fixed.
 
 ## Running
 
@@ -13,9 +14,14 @@ evals/run.py ~/src/unsmell-holdout/*   # the held-out set, to verify only
 ```
 
 Each fixture runs in a throwaway git repo under `~/.cache/unsmell-eval/runs/`.
-Every round invokes `/unsmell:unsmell fix everything` headless, with the skill
-loaded from this checkout. The round trees are kept as `refs/rounds/N` in that
-repo, so `git diff refs/rounds/1 refs/rounds/2` shows what round 2 changed.
+The run invokes a plain `/unsmell:unsmell` headless, once, with the skill loaded
+from this checkout, and the skill lands its series of commits as SKILL.md §3.2
+describes. `main` stays at the fixture's base. The branch `round-0` holds the
+fixture's head, and `round-1` holds the run's result, which is the tip of the
+series. Open the repo in an editor to read the series commit by commit. A run
+that did not commit its whole result gets a `round 1: left uncommitted` commit
+on top of its tip. Older runs looped the skill over several rounds, and they
+read the same way, with one branch per round.
 
 The runs use their own Claude config in `~/.cache/unsmell-eval/config`. It has
 no CLAUDE.md, hooks or plugins, so that only the skill steers the result. Link
@@ -31,9 +37,10 @@ echo '{}' > ~/.cache/unsmell-eval/config/settings.json
 
 | Measure | Passes when |
 | -- | -- |
-| Convergence | a round changes nothing, within the round limit |
-| Reversals | no round brings back a line that an earlier round removed |
-| Check | the fixture's `check` command passes after every round |
+| Convergence | the run's last re-check finds nothing it would change, within the skill's three re-checks |
+| Reversals | no commit of the series brings back a line that an earlier commit removed |
+| Check | the fixture's `check` command passes on the run's result |
+| Committed | the series holds the whole result, with nothing left uncommitted |
 | Stability | the above holds over repeated runs, since runs vary |
 
 ## Fixtures

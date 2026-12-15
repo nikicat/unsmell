@@ -1,9 +1,9 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["pydantic"]
+# dependencies = ["pydantic", "pyyaml"]
 # ///
-"""Runs unsmell on fixtures in a loop and reports whether it reaches a fixed point.
+"""Runs unsmell once on each fixture and reports whether its own re-checks reached a fixed point.
 
 See evals/README.md for the fixture format and how a run is isolated.
 """
@@ -23,6 +23,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Annotated, NamedTuple, Self
 
+import yaml
 from pydantic import (
     AfterValidator,
     BaseModel,
@@ -30,11 +31,13 @@ from pydantic import (
     Discriminator,
     Field,
     Tag,
+    TypeAdapter,
     ValidationError,
     computed_field,
 )
 
 SKILL_REPO = Path(__file__).resolve().parent.parent
+CHANGING = {"FIX", "ASK", "KEEP"}  # the decisions of SKILL.md §5 that edit the code
 SKILL_MD = SKILL_REPO / "skills" / "unsmell" / "SKILL.md"
 CACHE = Path.home() / ".cache" / "unsmell-eval"
 CONFIG = CACHE / "config"
@@ -250,6 +253,20 @@ class RunDir:
         return stamp.read_text().strip() if stamp.exists() else "unknown"
 
 
+class Decided(BaseModel):
+    """A finding or a decisions.yaml entry of a skill run (SKILL.md §3.0), read only for its decision."""
+
+    id: str
+    decision: str | None = None
+
+
+class FindingsFile(BaseModel):
+    findings: list[Decided] = Field(default_factory=list[Decided])
+
+
+Decisions = TypeAdapter(list[Decided])
+
+
 @dataclass(frozen=True)
 class RunRound:
     """One round of an eval run: what run.py keeps of it in the run directory, and its tree in the run's repo."""
@@ -282,9 +299,32 @@ class RunRound:
             git(self.run.repo, "worktree", "prune")  # editors' worktrees the skill left behind
 
     def tag(self, tree: str) -> None:
-        """Keeps tree as the round's result, at refs/rounds/n in the repo."""
-        commit = git(self.run.repo, "commit-tree", tree, "-m", f"round {self.n}").strip()
-        git(self.run.repo, "update-ref", f"refs/rounds/{self.n}", commit)
+        """Keeps tree as the round's result, at refs/rounds/n and at the branch round-n in the repo.
+
+        The result is HEAD when HEAD holds tree, which it does when the skill committed its series, so the rounds
+        and the skill's commits form one history. Otherwise it is a new commit of tree on top of HEAD.
+        """
+        repo = self.run.repo
+        commit = git(repo, "rev-parse", "HEAD").strip()
+        if git(repo, "rev-parse", "HEAD^{tree}").strip() != tree:
+            subject = "round 0: the changeset under review" if self.n == 0 else f"round {self.n}: left uncommitted"
+            commit = git(repo, "commit-tree", tree, "-p", commit, "-m", subject).strip()
+        git(repo, "update-ref", f"refs/rounds/{self.n}", commit)
+        git(repo, "branch", "-f", f"round-{self.n}", commit)
+
+    def rechecks(self) -> tuple[int, int]:
+        """Returns how many re-checks the round's skill run made, and how many findings of the last one it would
+        still change, by their final decision in decisions.yaml (SKILL.md §3.0, steps 4 and 7)."""
+        files = sorted(self.record.glob("*/findings/recheck-*.yaml"), key=lambda p: int(p.stem.rsplit("-", 1)[1]))
+        if not files:
+            return 0, 0
+        decided = {
+            e.id: e.decision
+            for d in self.record.glob("*/decisions.yaml")
+            for e in Decisions.validate_python(yaml.safe_load(d.read_text()) or [])
+        }
+        last = FindingsFile.model_validate(yaml.safe_load(files[-1].read_text()) or {}).findings
+        return len(files), sum(decided.get(f.id, f.decision) in CHANGING for f in last)
 
     def patch(self) -> str:
         """Returns the binary diff of what the round changed."""
@@ -302,11 +342,18 @@ class Round(BaseModel):
     rework: int = 0
     check: bool = False
     tree: str = ""
+    # The fields below come from a single run of the skill (one round), and load as zero for older reports.
+    commits: int = 0  # the commits of the skill's series
+    committed: bool = False  # the series holds the whole result, with nothing left uncommitted
+    rechecks: int = 0  # the re-checks of SKILL.md §3.0, step 7 that the run made
+    open: int = 0  # findings of the last re-check that the run would still change
 
     def __str__(self) -> str:
         return (
-            f"round {self.round}: +{self.added} -{self.removed} reversals={self.reversals} "
-            f"rework={self.rework} check={'ok' if self.check else 'FAIL'} ${self.cost_usd:.2f}"
+            f"round {self.round}: +{self.added} -{self.removed} commits={self.commits}"
+            f"{'' if self.committed else ' (left uncommitted)'} rechecks={self.rechecks} open={self.open} "
+            f"reversals={self.reversals} rework={self.rework} check={'ok' if self.check else 'FAIL'} "
+            f"${self.cost_usd:.2f}"
         )
 
 
@@ -325,7 +372,11 @@ class Report(BaseModel):
     @computed_field
     @property
     def converged(self) -> bool:
-        return self.error is None and bool(self.rounds) and self.rounds[-1].added == self.rounds[-1].removed == 0
+        """Checks whether the last round changed nothing, or its last re-check found nothing it would change."""
+        if self.error is not None or not self.rounds:
+            return False
+        last = self.rounds[-1]
+        return last.added == last.removed == 0 or (last.rechecks > 0 and last.open == 0)
 
     @computed_field
     @property
@@ -345,8 +396,8 @@ class Report(BaseModel):
 
     def __str__(self) -> str:
         return (
-            f"{self.fixture_name}: {'converged' if self.converged else 'did not converge'} in "
-            f"{len(self.rounds)} rounds, {'oscillated' if self.oscillated else 'no reversals'}. {self.run.path}"
+            f"{self.fixture_name}: {'converged' if self.converged else 'did not converge'}, "
+            f"{'oscillated' if self.oscillated else 'no reversals'}. {self.run.path}"
         )
 
 
@@ -414,41 +465,53 @@ def run_skill(rnd: RunRound, args: str) -> float:
     ).cost_usd
 
 
-def evaluate(fixture: Fixture, rounds: int, args: str) -> Report:
-    """Runs the skill on the fixture for at most `rounds` rounds and returns the report.
+def evaluate(fixture: Fixture, args: str) -> Report:
+    """Runs the skill once on the fixture and returns the report.
 
-    Errors with the exception of a round that fails. The report is saved first, with the error in it.
+    The skill's own re-checks (SKILL.md §3.0, step 7) are the loop: the run converged when its last re-check
+    found nothing it would change. Its series lands on HEAD (SKILL.md §3.2), and main stays at the fixture's base.
+
+    Errors with the exception of a run that fails. The report is saved first, with the error in it.
     """
     run = RunDir.for_fixture(fixture.name)
     fixture.materialize(run.repo)
     run.stamp_skill_hash()
-    trees, report = [snapshot(run.repo)], Report(run=run, fixture=fixture.name)
-    deltas: list[Delta] = []
-    run.round(0).tag(trees[0])
+    head, report = snapshot(run.repo), Report(run=run, fixture=fixture.name)
+    run.round(0).tag(head)
     try:
-        for n in range(1, rounds + 1):
-            rnd = run.round(n)
-            cost = run_skill(rnd, args)
-            rnd.keep_record()
-            trees.append(snapshot(run.repo))
-            delta = Delta.between(run.repo, trees[-2], trees[-1])
-            report.rounds.append(
-                Round(
-                    round=n,
-                    cost_usd=cost,
-                    added=len(delta.added),
-                    removed=len(delta.removed),
-                    reversals=delta.reversals(deltas),
-                    rework=delta.rework(deltas),
-                    check=fixture.run_check(run.repo).returncode == 0,
-                    tree=trees[-1],
-                )
-            )
-            rnd.tag(trees[-1])
-            print(f"{fixture.name} {report.rounds[-1]}", flush=True)
-            if delta.empty():
-                break
+        rnd = run.round(1)
+        cost = run_skill(rnd, args)
+        rnd.keep_record()
+        tree = snapshot(run.repo)
+        series = git(run.repo, "rev-list", "--reverse", "main..HEAD").split()
+        deltas: list[Delta] = []
+        reversals = rework = 0
+        prev = head
+        for commit in series:  # one series commit after another, starting from the fixture's head
+            delta = Delta.between(run.repo, prev, commit)
+            reversals, rework = reversals + delta.reversals(deltas), rework + delta.rework(deltas)
             deltas.append(delta)
+            prev = commit
+        total = Delta.between(run.repo, head, tree)
+        rechecks, still_open = rnd.rechecks()
+        report.rounds.append(
+            Round(
+                round=1,
+                cost_usd=cost,
+                added=len(total.added),
+                removed=len(total.removed),
+                reversals=reversals,
+                rework=rework,
+                check=fixture.run_check(run.repo).returncode == 0,
+                tree=tree,
+                commits=len(series),
+                committed=bool(series) and git(run.repo, "rev-parse", "HEAD^{tree}").strip() == tree,
+                rechecks=rechecks,
+                open=still_open,
+            )
+        )
+        rnd.tag(tree)
+        print(f"{fixture.name} {report.rounds[-1]}", flush=True)
     except Exception as e:
         report.error = f"{type(e).__name__}: {e}"
         raise
@@ -466,15 +529,14 @@ def positive_int(text: str) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("fixtures", nargs="+", type=Path)
-    parser.add_argument("--rounds", type=positive_int, default=4, help="most rounds per fixture")
-    parser.add_argument("--args", default="fix everything", help="the arguments each round passes to the skill")
+    parser.add_argument("--args", default="", help="the arguments the run passes to the skill, none by default")
     parser.add_argument("--jobs", type=positive_int, default=4, help="fixtures run at once")
     args = parser.parse_args()
     if not (CONFIG / ".credentials.json").exists():
         sys.exit(f"{CONFIG} has no .credentials.json. Link it to your Claude login first, see evals/README.md.")
     fixtures = [Fixture.load(f.resolve()) for f in args.fixtures]
     with ThreadPoolExecutor(args.jobs) as pool:
-        runs = [(f, pool.submit(evaluate, f, args.rounds, args.args)) for f in fixtures]
+        runs = [(f, pool.submit(evaluate, f, args.args)) for f in fixtures]
     for fixture, run in runs:
         print(f"{fixture.name}: failed: {e}" if (e := run.exception()) else run.result())
     sys.exit(any(run.exception() for _, run in runs))
