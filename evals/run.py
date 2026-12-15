@@ -10,13 +10,14 @@ See evals/README.md for the fixture format and how a run is isolated.
 
 import argparse
 import hashlib
+import itertools
 import json
 import os
 import shutil
 import subprocess
 import sys
 import tomllib
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -132,7 +133,7 @@ def changed_lines(patch: str) -> Iterator[tuple[str, Line]]:
 
 @dataclass
 class Delta:
-    """The lines one round added and removed, each with its file."""
+    """The lines added and removed between two trees, each with its file."""
 
     added: set[Line] = field(default_factory=set[Line])
     removed: set[Line] = field(default_factory=set[Line])
@@ -147,16 +148,35 @@ class Delta:
                 (delta.added if sign == "+" else delta.removed).add(Line(line.path, text))
         return delta
 
-    def empty(self) -> bool:
-        return not (self.added or self.removed)
-
-    def reversals(self, earlier: list["Delta"]) -> int:
-        """Counts lines this round brings back after an earlier round removed them."""
+    def reversals(self, earlier: Iterable["Delta"]) -> int:
+        """Counts lines this delta brings back after an earlier delta removed them."""
         return len(self.added & set[Line]().union(*(d.removed for d in earlier)))
 
-    def rework(self, earlier: list["Delta"]) -> int:
-        """Counts lines this round removes after an earlier round added them."""
+    def rework(self, earlier: Iterable["Delta"]) -> int:
+        """Counts lines this delta removes after an earlier delta added them."""
         return len(self.removed & set[Line]().union(*(d.added for d in earlier)))
+
+
+@dataclass(frozen=True)
+class Series:
+    """The commits the skill made on top of the fixture's base, and the delta each one brings."""
+
+    commits: tuple[str, ...]
+    deltas: tuple[Delta, ...]
+
+    @classmethod
+    def read(cls, repo: Path, start: str) -> Self:
+        """Reads the commits on HEAD past BASE_BRANCH, diffing the first one against start."""
+        commits = tuple(git(repo, "rev-list", "--reverse", f"{BASE_BRANCH}..HEAD").split())
+        return cls(commits, tuple(Delta.between(repo, old, new) for old, new in itertools.pairwise([start, *commits])))
+
+    @property
+    def reversals(self) -> int:
+        return sum(d.reversals(self.deltas[:i]) for i, d in enumerate(self.deltas))
+
+    @property
+    def rework(self) -> int:
+        return sum(d.rework(self.deltas[:i]) for i, d in enumerate(self.deltas))
 
 
 def copy_tree(source: Path, rev: str, repo: Path) -> None:
@@ -492,12 +512,9 @@ def run_skill(rnd: RunRound, args: str) -> float:
 
 
 def evaluate(fixture: Fixture, args: str) -> Report:
-    """Runs the skill once on the fixture and returns the report.
+    """Runs the skill once on the fixture in a new eval run directory, and returns the report, which it also saves.
 
-    The skill's own re-checks (SKILL.md §3.0, step 7) are the loop: the run converged when its last re-check
-    found nothing it would change. Its series lands on HEAD (SKILL.md §3.2), and main stays at the fixture's base.
-
-    Errors with the exception of a run that fails. The report is saved first, with the error in it.
+    Errors when the skill run fails. The report is saved first, with the error in it.
     """
     run = RunDir.for_fixture(fixture.name)
     fixture.materialize(run.repo)
@@ -509,29 +526,21 @@ def evaluate(fixture: Fixture, args: str) -> Report:
         cost = run_skill(rnd, args)
         rnd.keep_record()
         tree = snapshot(run.repo)
-        series = git(run.repo, "rev-list", "--reverse", f"{BASE_BRANCH}..HEAD").split()
-        deltas: list[Delta] = []
-        reversals = rework = 0
-        prev = head
-        for commit in series:  # one series commit after another, starting from the fixture's head
-            delta = Delta.between(run.repo, prev, commit)
-            reversals, rework = reversals + delta.reversals(deltas), rework + delta.rework(deltas)
-            deltas.append(delta)
-            prev = commit
+        series = Series.read(run.repo, head)
         total = Delta.between(run.repo, head, tree)
         rechecks, still_open = rnd.rechecks()
         report.rounds.append(
             Round(
-                round=1,
+                round=rnd.n,
                 cost_usd=cost,
                 added=len(total.added),
                 removed=len(total.removed),
-                reversals=reversals,
-                rework=rework,
+                reversals=series.reversals,
+                rework=series.rework,
                 check=fixture.run_check(run.repo).returncode == 0,
                 tree=tree,
-                commits=len(series),
-                committed=bool(series) and head_holds(run.repo, tree),
+                commits=len(series.commits),
+                committed=bool(series.commits) and head_holds(run.repo, tree),
                 rechecks=rechecks,
                 open=still_open,
             )

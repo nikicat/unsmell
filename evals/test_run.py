@@ -3,7 +3,7 @@
 # requires-python = ">=3.12"
 # dependencies = ["pydantic", "pyyaml"]
 # ///
-"""Checks the round diffing of run.py on a scratch repo. Run: evals/test_run.py"""
+"""Checks run.py's diffing and round tagging on scratch repos. Run: evals/test_run.py"""
 
 import tempfile
 from pathlib import Path
@@ -24,7 +24,7 @@ def test_reversal(root: Path) -> None:
     assert first.reversals([]) == 0
     assert second.reversals([first]) == 1, second
     assert second.rework([first]) == 1, second
-    assert Delta.between(repo, t2, snapshot(repo)).empty()
+    assert Delta.between(repo, t2, snapshot(repo)) == Delta()
     assert git(repo, "status", "--porcelain") == "?? a.py\n", "snapshot must not stage"
 
 
