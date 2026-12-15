@@ -40,7 +40,20 @@ from typing import (
 
 import yaml
 from pydantic import BaseModel, Field, SkipValidation, ValidationError
-from run import CACHE, SKILL_MD, Fixture, Report, RunDir, RunRound, changed_lines, claude, git, positive_int
+from run import (
+    CACHE,
+    SKILL_MD,
+    Decision,
+    Fixture,
+    Report,
+    RunDir,
+    RunRound,
+    SkillRun,
+    changed_lines,
+    claude,
+    git,
+    positive_int,
+)
 
 EVALS = Path(__file__).resolve().parent
 CHANGES = EVALS / "changes"
@@ -59,33 +72,28 @@ DIM = "2"
 TTY = sys.stdout.isatty() and "NO_COLOR" not in os.environ
 
 
-class Painted(StrEnum):
-    """A vocabulary that show paints, each member in its own color."""
-
-    color: str  # the ANSI SGR code that show paints the member in
-
-    def __new__(cls, value: str, color: str) -> Self:
-        member = str.__new__(cls, value)
-        member._value_, member.color = value, color
-        return member
+class Label(StrEnum):
+    GOOD = "good"
+    BAD = "bad"
+    NEUTRAL = "neutral"
+    UNSURE = "unsure"  # looked at, but cannot judge it
 
 
-class Label(Painted):
-    GOOD = "good", "32"
-    BAD = "bad", "31"
-    NEUTRAL = "neutral", "33"
-    UNSURE = "unsure", "90"  # looked at, but cannot judge it
-
-
-class Decision(Painted):
-    """The bucket that the skill's triage puts a finding in."""
-
-    FIX = "FIX", "32"
-    ASK = "ASK", "33"
-    KEEP = "KEEP", "35"
-    PLAN = "PLAN", "36"
-    SKIP = "SKIP", "90"
-    DISCARD = "DISCARD", "90"
+# The ANSI SGR code that show paints each label and each decision in.
+LABEL_COLORS: dict[Label, str] = {
+    Label.GOOD: "32",
+    Label.BAD: "31",
+    Label.NEUTRAL: "33",
+    Label.UNSURE: "90",
+}
+DECISION_COLORS: dict[Decision, str] = {
+    Decision.FIX: "32",
+    Decision.ASK: "33",
+    Decision.KEEP: "35",
+    Decision.PLAN: "36",
+    Decision.SKIP: "90",
+    Decision.DISCARD: "90",
+}
 
 
 # The labels that the judge is told the meaning of, and so the ones it may answer and learn from.
@@ -121,16 +129,16 @@ class RawFinding(TypedDict, total=False):
     fix: str
 
 
+class RawFindingsFile(TypedDict, total=False):
+    """A findings/*.yaml of a skill run."""
+
+    findings: list[RawFinding] | None
+
+
 class Finding(RawFinding):
     """A finding joined with its decision entry."""
 
     triage: Triage
-
-
-class FindingsFile(TypedDict, total=False):
-    """A findings/*.yaml of a skill run."""
-
-    findings: list[RawFinding] | None
 
 
 T = TypeVar("T")
@@ -144,9 +152,9 @@ def paint(text: object, code: str) -> str:
     return f"\x1b[{code}m{text}\x1b[0m" if TTY else str(text)
 
 
-def paint_term(term: Painted) -> str:
-    """Returns a label or a decision in its color."""
-    return paint(term, term.color)
+def paint_label(label: Label) -> str:
+    """Returns a label in its color."""
+    return paint(label, LABEL_COLORS[label])
 
 
 def verdict_text(verdict: frozenset[Label]) -> str:
@@ -159,7 +167,7 @@ def paint_verdict(verdict: frozenset[Label]) -> str:
 
     A verdict of several labels stays plain.
     """
-    return paint_term(min(verdict)) if len(verdict) == 1 else verdict_text(verdict)
+    return paint_label(min(verdict)) if len(verdict) == 1 else verdict_text(verdict)
 
 
 def load(path: Path) -> object:
@@ -198,15 +206,15 @@ class LocalChange(NamedTuple):
     after: list[str]  # the ids that the skill run gave the changes it is stacked on
 
 
-def changes(skill_run: Path) -> dict[str, LocalChange]:
-    """Returns the changes of one skill run directory, keyed by the id that the skill run gave each."""
+def changes(skill_run: SkillRun) -> dict[str, LocalChange]:
+    """Returns the changes of one skill run, keyed by the id that the skill run gave each."""
     findings = {
         f["id"]: f
-        for p in sorted((skill_run / "findings").glob("*.yaml"))
-        for f in (cast(FindingsFile | None, load(p)) or {}).get("findings") or []
+        for p in skill_run.findings_files()
+        for f in (cast(RawFindingsFile | None, load(p)) or {}).get("findings") or []
     }
     by_change: dict[str, list[Finding]] = {}
-    for d in cast(list[Triage] | None, load(skill_run / "decisions.yaml")) or []:
+    for d in cast(list[Triage] | None, load(skill_run.decisions_file)) or []:
         if local_id := d.get("change") or d.get("task"):  # older runs wrote `task`
             by_change.setdefault(local_id, []).append({**findings.get(d["id"], {"id": d["id"]}), "triage": d})
     return {local_id: LocalChange(members, stacked_on(members)) for local_id, members in by_change.items()}
@@ -464,10 +472,10 @@ def save_round(rnd: RunRound, out: StoredRound, fixture_name: str) -> list[str]:
     out.patch.write_text(rnd.patch())
     out.report.write_text(rnd.reply().result)
     ids: list[str] = []
-    for skill_run in sorted(p.parent for p in rnd.record.glob("*/decisions.yaml")):
+    for skill_run in rnd.skill_runs():
         shutil.copytree(
-            skill_run,
-            out.record / skill_run.name,
+            skill_run.path,
+            out.record / skill_run.path.name,
             dirs_exist_ok=True,
             ignore=shutil.ignore_patterns("index", "worktrees", "target"),
         )
@@ -483,9 +491,9 @@ def save_round(rnd: RunRound, out: StoredRound, fixture_name: str) -> list[str]:
     return ids
 
 
-def save_change(skill_run: Path, fixture_name: str, seen: Seen, members: list[Finding]) -> Change:
-    """Stores one change of a skill run directory in CHANGES, adding seen to its sightings, and returns it."""
-    patch = read_patch(skill_run / "fixes" / f"{seen.change}.patch")
+def save_change(skill_run: SkillRun, fixture_name: str, seen: Seen, members: list[Finding]) -> Change:
+    """Stores one change of a skill run in CHANGES, adding seen to its sightings, and returns it."""
+    patch = read_patch(skill_run.fix_patch(seen.change))
     cid = change_id(patch) if patch is not None else f"{seen.run}-{seen.round}-{seen.change}"
     try:
         change = Change.load(cid)
@@ -656,7 +664,8 @@ def show(change: Change) -> None:
         t = f["triage"]
         decision = Decision(t["decision"])
         print(
-            f"\n  {paint(f['id'], BOLD)}  {paint(f'{decision} {t.get("score")}', decision.color)}  {f.get('row', '')}"
+            f"\n  {paint(f['id'], BOLD)}  {paint(f'{decision} {t.get("score")}', DECISION_COLORS[decision])}"
+            f"  {f.get('row', '')}"
             f"  {paint(', '.join(f.get('at', [])), DIM)}"
             f"\n    {paint('claim:', DIM)}  {f.get('claim', '').strip()}"
             f"\n    {paint('fix:', DIM)}    {f.get('fix', '').strip()}"
@@ -672,10 +681,10 @@ def show(change: Change) -> None:
         )
     if change.judge:
         j = change.judge
-        print(f"judge: {paint_term(j.label)} ({j.confidence:.2f}): {j.reason}")
+        print(f"judge: {paint_label(j.label)} ({j.confidence:.2f}): {j.reason}")
     for entry in change.labels:
         about = f" on {entry.finding}" if entry.finding else ""
-        print(f"label: {paint_term(entry.label)}{about}: {entry.note}")
+        print(f"label: {paint_label(entry.label)}{about}: {entry.note}")
     color = "--color=always" if TTY else "--color=never"
     print("\n" + git(REVIEW_REPO, "diff", color, "--stat").rstrip())
     staged = git(REVIEW_REPO, "diff", color, "--cached", "--stat").rstrip()

@@ -1,28 +1,32 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["pydantic"]
+# dependencies = ["pydantic", "pyyaml"]
 # ///
-"""Runs unsmell on fixtures in a loop and reports whether it reaches a fixed point.
+"""Runs unsmell once on each fixture and reports whether its own re-checks reached a fixed point.
 
 See evals/README.md for the fixture format and how a run is isolated.
 """
 
 import argparse
 import hashlib
+import itertools
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tomllib
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
+from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, NamedTuple, Self
+from typing import Annotated, ClassVar, NamedTuple, Self
 
+import yaml
 from pydantic import (
     AfterValidator,
     BaseModel,
@@ -30,6 +34,7 @@ from pydantic import (
     Discriminator,
     Field,
     Tag,
+    TypeAdapter,
     ValidationError,
     computed_field,
 )
@@ -38,6 +43,27 @@ SKILL_REPO = Path(__file__).resolve().parent.parent
 SKILL_MD = SKILL_REPO / "skills" / "unsmell" / "SKILL.md"
 CACHE = Path.home() / ".cache" / "unsmell-eval"
 CONFIG = CACHE / "config"
+BASE_BRANCH = "main"  # holds the fixture's base in the run's repo
+
+
+class Decision(StrEnum):
+    """The bucket that the skill's triage puts a finding in (SKILL.md §5)."""
+
+    FIX = "FIX"
+    ASK = "ASK"
+    KEEP = "KEEP"
+    PLAN = "PLAN"
+    SKIP = "SKIP"
+    DISCARD = "DISCARD"
+
+    @property
+    def edits_code(self) -> bool:
+        """True if the decision edits the code, as KEEP does with its comment. False otherwise."""
+        return self in {Decision.FIX, Decision.ASK, Decision.KEEP}
+
+
+# The skill run stops after this many re-checks and plans every finding still open (SKILL.md §3.0, step 7).
+RECHECK_CAP = 3
 ALLOWED = [
     "Read",
     "Edit",
@@ -74,6 +100,27 @@ def git(repo: Path, *args: str, env: Mapping[str, str] | None = None) -> str:
     return subprocess.run(["git", "-C", str(repo), *args], check=True, text=True, capture_output=True, env=env).stdout
 
 
+def rev_parse(repo: Path, rev: str) -> str:
+    """Returns the object name that rev names in repo."""
+    return git(repo, "rev-parse", rev).strip()
+
+
+def head_holds(repo: Path, tree: str) -> bool:
+    """Checks whether HEAD's tree is tree."""
+    return rev_parse(repo, "HEAD^{tree}") == tree
+
+
+def init_repo(path: Path) -> Path:
+    """Creates a git repo at path, on the branch BASE_BRANCH, that commits as the eval, and returns path."""
+    path.mkdir(parents=True)
+    git(path, "init", "-q", "-b", BASE_BRANCH)
+    git(path, "config", "user.email", "eval@unsmell")
+    git(path, "config", "user.name", "unsmell eval")
+    # The round commits are scratch state, so they must not trigger the user's signing setup.
+    git(path, "config", "commit.gpgsign", "false")
+    return path
+
+
 def snapshot(repo: Path) -> str:
     """Returns the git tree of the working directory, leaving the index and HEAD alone."""
     env = os.environ | {"GIT_INDEX_FILE": str(repo / ".git" / "eval-index")}
@@ -107,7 +154,7 @@ def changed_lines(patch: str) -> Iterator[tuple[str, Line]]:
 
 @dataclass
 class Delta:
-    """The lines one round added and removed, each with its file."""
+    """The lines added and removed between two trees, each with its file."""
 
     added: set[Line] = field(default_factory=set[Line])
     removed: set[Line] = field(default_factory=set[Line])
@@ -122,16 +169,35 @@ class Delta:
                 (delta.added if sign == "+" else delta.removed).add(Line(line.path, text))
         return delta
 
-    def empty(self) -> bool:
-        return not (self.added or self.removed)
-
-    def reversals(self, earlier: list["Delta"]) -> int:
-        """Counts lines this round brings back after an earlier round removed them."""
+    def reversals(self, earlier: Iterable["Delta"]) -> int:
+        """Counts lines this delta brings back after an earlier delta removed them."""
         return len(self.added & set[Line]().union(*(d.removed for d in earlier)))
 
-    def rework(self, earlier: list["Delta"]) -> int:
-        """Counts lines this round removes after an earlier round added them."""
+    def rework(self, earlier: Iterable["Delta"]) -> int:
+        """Counts lines this delta removes after an earlier delta added them."""
         return len(self.removed & set[Line]().union(*(d.added for d in earlier)))
+
+
+@dataclass(frozen=True)
+class Series:
+    """The commits the skill made on top of the fixture's base, and the delta each one brings."""
+
+    commits: tuple[str, ...]
+    deltas: tuple[Delta, ...]
+
+    @classmethod
+    def read(cls, repo: Path, start: str) -> Self:
+        """Reads the commits on HEAD past BASE_BRANCH, diffing the first one against start."""
+        commits = tuple(git(repo, "rev-list", "--reverse", f"{BASE_BRANCH}..HEAD").split())
+        return cls(commits, tuple(Delta.between(repo, old, new) for old, new in itertools.pairwise([start, *commits])))
+
+    @property
+    def reversals(self) -> int:
+        return sum(d.reversals(self.deltas[:i]) for i, d in enumerate(self.deltas))
+
+    @property
+    def rework(self) -> int:
+        return sum(d.rework(self.deltas[:i]) for i, d in enumerate(self.deltas))
 
 
 def copy_tree(source: Path, rev: str, repo: Path) -> None:
@@ -172,7 +238,7 @@ class Fixture(BaseModel, frozen=True):
     """A changeset that the eval reviews, read from a fixture directory."""
 
     name: str
-    check: str  # a shell command that must pass after every round
+    check: str
     origin: Annotated[Annotated[Commit, Tag("commit")] | Annotated[Trees, Tag("trees")], Discriminator(origin_kind)]
 
     @classmethod
@@ -195,12 +261,7 @@ class Fixture(BaseModel, frozen=True):
 
     def materialize(self, repo: Path) -> None:
         """Creates a git repo at repo whose HEAD is the fixture's base and whose working tree is its head."""
-        repo.mkdir(parents=True)
-        git(repo, "init", "-q", "-b", "main")
-        git(repo, "config", "user.email", "eval@unsmell")
-        git(repo, "config", "user.name", "unsmell eval")
-        # The round commits are scratch state, so they must not trigger the user's signing setup.
-        git(repo, "config", "commit.gpgsign", "false")
+        init_repo(repo)
         match self.origin:
             case Commit(source=source, rev=rev):
                 copy_tree(source, f"{rev}^", repo)
@@ -250,6 +311,90 @@ class RunDir:
         return stamp.read_text().strip() if stamp.exists() else "unknown"
 
 
+class Decided(BaseModel):
+    """A finding or a decisions.yaml entry of a skill run (SKILL.md §3.0), read only for its decision."""
+
+    id: str
+    decision: Decision | None = None
+
+
+class FindingsFile(BaseModel):
+    findings: list[Decided] = Field(default_factory=list[Decided])
+
+
+Decisions = TypeAdapter(list[Decided])
+
+
+class Rechecks(BaseModel, frozen=True):
+    """The re-checks of one skill run (SKILL.md §3.0, step 7)."""
+
+    made: int
+    would_change: int  # the number of findings of the last re-check that would still change the code
+
+    @property
+    def settled(self) -> bool:
+        """True if a re-check was made and the last one found nothing it would change. False otherwise."""
+        return self.made > 0 and self.would_change == 0
+
+
+@dataclass(frozen=True)
+class SkillRun:
+    """The directory of one skill run (SKILL.md §3.0)."""
+
+    RECHECK: ClassVar[re.Pattern[str]] = re.compile(r"recheck-(\d+)")  # the stem of a re-check's findings file
+
+    path: Path
+
+    @property
+    def decisions_file(self) -> Path:
+        return self.path / "decisions.yaml"
+
+    def findings_files(self) -> list[Path]:
+        """Returns the skill run's findings files, ordered by name."""
+        return sorted((self.path / "findings").glob("*.yaml"))
+
+    def recheck_files(self) -> list[Path]:
+        """Returns the findings files of the skill run's re-checks, in the order it made them."""
+        numbered = {int(m[1]): p for p in self.findings_files() if (m := self.RECHECK.fullmatch(p.stem))}
+        return [numbered[n] for n in sorted(numbered)]
+
+    def fix_patch(self, change: str) -> Path:
+        """Returns the path of the patch that the skill run wrote for the change with the given id."""
+        return self.path / "fixes" / f"{change}.patch"
+
+    def decisions(self) -> dict[str, Decision]:
+        """Returns the final decision of each finding that decisions.yaml decides.
+
+        Errors with ValidationError when decisions.yaml is not a list of entries.
+        """
+        entries = Decisions.validate_python(yaml.safe_load(self.decisions_file.read_text()) or [])
+        return {e.id: e.decision for e in entries if e.decision}
+
+    def rechecks(self) -> Rechecks:
+        """Counts the skill run's re-checks, and the findings of the last one that would still change the code.
+
+        A finding counts by its decisions.yaml entry. A finding with no entry counts by the re-check's own proposal.
+        After RECHECK_CAP re-checks, a PLAN entry counts by the proposal too.
+
+        Errors with ValidationError when a re-check file or decisions.yaml does not hold findings or entries.
+        """
+        files = self.recheck_files()
+        if not files:
+            return Rechecks(made=0, would_change=0)
+        decided = self.decisions()
+        capped = len(files) >= RECHECK_CAP
+        last = FindingsFile.model_validate(yaml.safe_load(files[-1].read_text()) or {}).findings
+
+        def would_change(finding: Decided) -> bool:
+            proposed = finding.decision
+            final = decided.get(finding.id, proposed)
+            if capped and final is Decision.PLAN:
+                final = proposed
+            return final is not None and final.edits_code
+
+        return Rechecks(made=len(files), would_change=sum(map(would_change, last)))
+
+
 @dataclass(frozen=True)
 class RunRound:
     """One round of an eval run: what run.py keeps of it in the run directory, and its tree in the run's repo."""
@@ -274,6 +419,10 @@ class RunRound:
         """The path that holds the round's skill run directories (§3.0 of SKILL.md)."""
         return self.run.path / f"round-{self.n}"
 
+    def skill_runs(self) -> list[SkillRun]:
+        """Returns the round's skill runs that got as far as decisions.yaml, oldest first."""
+        return [s for p in sorted(self.record.glob("*")) if (s := SkillRun(p)).decisions_file.exists()]
+
     def keep_record(self) -> None:
         """Moves the skill's record of the round, if it left one, out of the repo to record."""
         record = self.run.repo / ".git" / "unsmell"
@@ -281,18 +430,61 @@ class RunRound:
             shutil.move(record, self.record)
             git(self.run.repo, "worktree", "prune")  # editors' worktrees the skill left behind
 
+    @property
+    def ref(self) -> str:
+        """The ref in the run's repo that holds the round's result."""
+        return f"refs/rounds/{self.n}"
+
+    @property
+    def branch(self) -> str:
+        """The branch in the run's repo that holds the round's result."""
+        return f"round-{self.n}"
+
     def tag(self, tree: str) -> None:
-        """Keeps tree as the round's result, at refs/rounds/n in the repo."""
-        commit = git(self.run.repo, "commit-tree", tree, "-m", f"round {self.n}").strip()
-        git(self.run.repo, "update-ref", f"refs/rounds/{self.n}", commit)
+        """Keeps tree as the round's result, at ref and at branch in the repo.
+
+        The result is HEAD itself when HEAD's tree is tree, and otherwise a new commit of tree on top of HEAD.
+        """
+        repo = self.run.repo
+        commit = rev_parse(repo, "HEAD")
+        if not head_holds(repo, tree):
+            subject = "round 0: the changeset under review" if self.n == 0 else f"round {self.n}: left uncommitted"
+            commit = git(repo, "commit-tree", tree, "-p", commit, "-m", subject).strip()
+        git(repo, "update-ref", self.ref, commit)
+        git(repo, "branch", "-f", self.branch, commit)
+
+    def rechecks(self) -> Rechecks:
+        """Returns the re-checks of the round's latest skill run, as SkillRun.rechecks counts them.
+
+        A round with no skill run made none.
+        """
+        return runs[-1].rechecks() if (runs := self.skill_runs()) else Rechecks(made=0, would_change=0)
 
     def patch(self) -> str:
         """Returns the binary diff of what the round changed."""
-        return git(self.run.repo, "diff", "--binary", f"refs/rounds/{self.n - 1}", f"refs/rounds/{self.n}")
+        return git(self.run.repo, "diff", "--binary", self.run.round(self.n - 1).ref, self.ref)
+
+
+class SkillRunOutcome(BaseModel):
+    """What the skill run of a round left: the commits of its series, and its re-checks."""
+
+    commits: int
+    # True if the series holds the whole result. False otherwise.
+    committed: bool
+    rechecks: Rechecks
+
+    def __str__(self) -> str:
+        return (
+            f"commits={self.commits}{'' if self.committed else ' (left uncommitted)'} "
+            f"rechecks={self.rechecks.made} would_change={self.rechecks.would_change}"
+        )
 
 
 class Round(BaseModel):
-    """One round's row in report.json. Rows from early runs lack the fields after round, which load as zero."""
+    """One round's row in report.json.
+
+    Rows from early runs lack the fields after round, which load as zero, or as None for skill_run.
+    """
 
     round: int
     cost_usd: float = 0.0
@@ -302,11 +494,18 @@ class Round(BaseModel):
     rework: int = 0
     check: bool = False
     tree: str = ""
+    skill_run: SkillRunOutcome | None = None
+
+    @property
+    def settled(self) -> bool:
+        """True if the round changed nothing, or its last re-check found nothing it would change. False otherwise."""
+        return self.added == self.removed == 0 or (self.skill_run is not None and self.skill_run.rechecks.settled)
 
     def __str__(self) -> str:
         return (
-            f"round {self.round}: +{self.added} -{self.removed} reversals={self.reversals} "
-            f"rework={self.rework} check={'ok' if self.check else 'FAIL'} ${self.cost_usd:.2f}"
+            f"round {self.round}: +{self.added} -{self.removed}{f' {self.skill_run}' if self.skill_run else ''} "
+            f"reversals={self.reversals} rework={self.rework} check={'ok' if self.check else 'FAIL'} "
+            f"${self.cost_usd:.2f}"
         )
 
 
@@ -325,7 +524,8 @@ class Report(BaseModel):
     @computed_field
     @property
     def converged(self) -> bool:
-        return self.error is None and bool(self.rounds) and self.rounds[-1].added == self.rounds[-1].removed == 0
+        """Checks whether the run ended without an error, on a settled round."""
+        return self.error is None and bool(self.rounds) and self.rounds[-1].settled
 
     @computed_field
     @property
@@ -345,8 +545,8 @@ class Report(BaseModel):
 
     def __str__(self) -> str:
         return (
-            f"{self.fixture_name}: {'converged' if self.converged else 'did not converge'} in "
-            f"{len(self.rounds)} rounds, {'oscillated' if self.oscillated else 'no reversals'}. {self.run.path}"
+            f"{self.fixture_name}: {'converged' if self.converged else 'did not converge'}, "
+            f"{'oscillated' if self.oscillated else 'no reversals'}. {self.run.path}"
         )
 
 
@@ -414,41 +614,42 @@ def run_skill(rnd: RunRound, args: str) -> float:
     ).cost_usd
 
 
-def evaluate(fixture: Fixture, rounds: int, args: str) -> Report:
-    """Runs the skill on the fixture for at most `rounds` rounds and returns the report.
+def evaluate(fixture: Fixture, args: str) -> Report:
+    """Runs the skill once on the fixture in a new eval run directory, and returns the report, which it also saves.
 
-    Errors with the exception of a round that fails. The report is saved first, with the error in it.
+    Errors when the skill run fails. The report is saved first, with the error in it.
     """
     run = RunDir.for_fixture(fixture.name)
     fixture.materialize(run.repo)
     run.stamp_skill_hash()
-    trees, report = [snapshot(run.repo)], Report(run=run, fixture=fixture.name)
-    deltas: list[Delta] = []
-    run.round(0).tag(trees[0])
+    head, report = snapshot(run.repo), Report(run=run, fixture=fixture.name)
+    run.round(0).tag(head)
     try:
-        for n in range(1, rounds + 1):
-            rnd = run.round(n)
-            cost = run_skill(rnd, args)
-            rnd.keep_record()
-            trees.append(snapshot(run.repo))
-            delta = Delta.between(run.repo, trees[-2], trees[-1])
-            report.rounds.append(
-                Round(
-                    round=n,
-                    cost_usd=cost,
-                    added=len(delta.added),
-                    removed=len(delta.removed),
-                    reversals=delta.reversals(deltas),
-                    rework=delta.rework(deltas),
-                    check=fixture.run_check(run.repo).returncode == 0,
-                    tree=trees[-1],
-                )
+        rnd = run.round(1)
+        cost = run_skill(rnd, args)
+        rnd.keep_record()
+        tree = snapshot(run.repo)
+        series = Series.read(run.repo, head)
+        total = Delta.between(run.repo, head, tree)
+        report.rounds.append(
+            Round(
+                round=rnd.n,
+                cost_usd=cost,
+                added=len(total.added),
+                removed=len(total.removed),
+                reversals=series.reversals,
+                rework=series.rework,
+                check=fixture.run_check(run.repo).returncode == 0,
+                tree=tree,
+                skill_run=SkillRunOutcome(
+                    commits=len(series.commits),
+                    committed=bool(series.commits) and head_holds(run.repo, tree),
+                    rechecks=rnd.rechecks(),
+                ),
             )
-            rnd.tag(trees[-1])
-            print(f"{fixture.name} {report.rounds[-1]}", flush=True)
-            if delta.empty():
-                break
-            deltas.append(delta)
+        )
+        rnd.tag(tree)
+        print(f"{fixture.name} {report.rounds[-1]}", flush=True)
     except Exception as e:
         report.error = f"{type(e).__name__}: {e}"
         raise
@@ -466,15 +667,14 @@ def positive_int(text: str) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("fixtures", nargs="+", type=Path)
-    parser.add_argument("--rounds", type=positive_int, default=4, help="most rounds per fixture")
-    parser.add_argument("--args", default="fix everything", help="the arguments each round passes to the skill")
+    parser.add_argument("--args", default="", help="the arguments the run passes to the skill, none by default")
     parser.add_argument("--jobs", type=positive_int, default=4, help="fixtures run at once")
     args = parser.parse_args()
     if not (CONFIG / ".credentials.json").exists():
         sys.exit(f"{CONFIG} has no .credentials.json. Link it to your Claude login first, see evals/README.md.")
     fixtures = [Fixture.load(f.resolve()) for f in args.fixtures]
     with ThreadPoolExecutor(args.jobs) as pool:
-        runs = [(f, pool.submit(evaluate, f, args.rounds, args.args)) for f in fixtures]
+        runs = [(f, pool.submit(evaluate, f, args.args)) for f in fixtures]
     for fixture, run in runs:
         print(f"{fixture.name}: failed: {e}" if (e := run.exception()) else run.result())
     sys.exit(any(run.exception() for _, run in runs))
