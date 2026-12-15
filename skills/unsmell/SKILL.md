@@ -422,15 +422,14 @@ pub exit: i32                  → "an exit status, 77 meaning refused"       �
 ```
 
 The sentence holds what the value's meaning implies, not only what a doc states.
-A count of units is never negative and never a fraction, and a price in minor
-units is a whole number. So `quantity: int`, or `number` in TypeScript, admits
-values that no line can hold, and that is a finding even when no doc or check in
-the repo mentions the bound. A bound that the meaning leaves open, such as
-whether a count may be zero, is not guessed: the fix that rules it out is an
+A type that admits values the meaning rules out is a finding, even when no doc
+or check in the repo states the bound: `percent: float` for a share that stays
+between 0 and 100, say. A bound that the meaning leaves open, such as whether a
+discount may exceed the price, is not guessed: the fix that rules it out is an
 ASK.
 
 Write that sentence in the model's terms (§3, "Domain model"). When it can only
-reach the value through others ("the id of the account that owns the bucket"),
+reach the value through others ("the id of the customer who placed the order"),
 the value is a concept that has no name yet, or one whose name the code does not
 use. Either one is a finding.
 
@@ -724,16 +723,16 @@ parts.
    that the project uses in a meaning of its own. Three kinds of word are not
    terms, and need no entry:
 
-   - a plain English word in a definition ("catalog", "process", "deadline"). It
-     is a sink of the DAG (part 3);
-   - a property or state of a term, such as a lease's deadline, or live and
-     lapsed. Its name on the term's type, or that member's doc, is its home. A
-     property with a constraint of its own (a quantity that is at least one, a
-     time that is UTC, a code of three letters) still needs no glossary entry,
-     but it is a value type of its own that requires the constraint (§5,
-     "Require, don't convert");
-   - a name built from a term (`Sweeper`, `Leases`, `BucketKey`). It links to
-     that term by its stem, unless it means something that the term does not.
+   - a plain English word in a definition ("person", "address", "file"). It is a
+     sink of the DAG (part 3);
+   - a property or state of a term, such as a shipment's carrier, or delivered
+     and returned. Its name on the term's type, or that member's doc, is its
+     home. A property with a constraint of its own (a postcode in its country's
+     format, a share between 0 and 100) still needs no glossary entry, but it is
+     a value type of its own that requires the constraint (§5, "Require, don't
+     convert");
+   - a name built from a term (`Shipper`, `Shipments`, `ShipmentId`). It links
+     to that term by its stem, unless it means something that the term does not.
 
    Inventory each term that the changeset uses: its name, its home, and the
    terms that its definition needs. A term that the changeset uses and that has
@@ -745,7 +744,7 @@ parts.
 
 2. **Link each item.** Every module, type, function and field of domain code
    links to a term. The best link is the name: an identifier that is the term
-   (`Bucket`, `retention`) needs no comment to link it. A doc links when the
+   (`Shipment`, `dispatch`) needs no comment to link it. A doc links when the
    name cannot, and it names the term in the model's spelling. An item with no
    link is one of three things:
 
@@ -757,8 +756,8 @@ parts.
    - a name that differs from the model's. Rename it to the term (§4,
      "Misleading name").
 
-   One concept spelled two ways is a finding: `store`, `buckets` and `db` for
-   one store, or "sweep" in the code and "purge" in the glossary. The model's
+   One concept spelled two ways is a finding: `repo`, `orders` and `db` for one
+   store, or "dispatch" in the code and "send out" in the glossary. The model's
    spelling wins. The parameter table (§3, "Parameter table") already names its
    columns by what each value is, so its column names are the first list to
    check.
@@ -767,12 +766,12 @@ parts.
    each term from each term whose definition needs it. These defining edges must
    form a DAG, and its sinks are what a reader already knows: a number, a time,
    a file, or a term of a domain the project builds on. A cycle means that none
-   of its terms is defined, because each one defers to the next ("A lease is
-   held by a worker. A worker is whatever holds a lease."). Write the edges as
-   pairs, the needed term first, and let `tsort` find the cycles:
+   of its terms is defined, because each one defers to the next ("A shipment is
+   what a carrier carries. A carrier is whoever carries shipments."). Write the
+   edges as pairs, the needed term first, and let `tsort` find the cycles:
 
    ```sh
-   printf '%s\n' 'Worker Lease' 'Lease Worker' 'Time Lease' > "$run/terms.txt"
+   printf '%s\n' 'Carrier Shipment' 'Shipment Carrier' 'Address Shipment' > "$run/terms.txt"
    tsort "$run/terms.txt" >/dev/null   # "input contains a loop:", then its terms
    ```
 
@@ -784,19 +783,19 @@ parts.
    or a node with child trees" describes how a tree is built, which the type
    declaration already says, and it still leaves the reader asking what a tree
    is. Define the thing by what it is for: "a collection of items kept in order,
-   so that search and insertion stay fast", or "the categories of a catalog,
-   each grouping the narrower ones under it". A definition that needs its own
-   term is the shortest cycle. `tsort` ignores a pair that names one term twice,
-   so check for that pair apart: `awk '$1 == $2' "$run/terms.txt"`.
+   so that search and insertion stay fast", or "the units of a company, each
+   reporting to the one above it". A definition that needs its own term is the
+   shortest cycle. `tsort` ignores a pair that names one term twice, so check
+   for that pair apart: `awk '$1 == $2' "$run/terms.txt"`.
 
 4. **A reference that does not define is a leak.** A definition, or a doc on
    code, sometimes names a term that it does not need. Such a reference points
    up, from a part to the whole that uses it or from a provider to its consumer:
-   "A bucket holds a day of events, which the sweeper drains". The item now
-   knows its users, and its doc goes stale when they change. It is the same
+   "A parcel holds the items of one order, which the courier scans". The item
+   now knows its users, and its doc goes stale when they change. It is the same
    smell as a doc that names its callers (§3, "A doc carries the design"). The
    relation is still true, and it is stated once, by the side that needs it: the
-   sweeper's definition says that it drains buckets. A reference that both sides
+   courier's definition says that it scans parcels. A reference that both sides
    state is also a fact with two copies (§3, "Repeats").
 
    The code gives a check that needs no written model. A doc names only terms
@@ -807,12 +806,13 @@ parts.
 
 5. **An indirection is a missing link.** A comment that reaches a thing through
    a path of others, instead of naming it, shows that the link is missing. Some
-   examples are "the id of the account that owns the bucket the request came
-   for", "whatever the resolver returned for it", and "the one that the previous
-   step picked". Count the hops. One hop along a relation that the model names
-   ("the bucket's owner") is a link. Two hops or more are an indirection, and so
-   is one hop along a relation the model does not name ("the one that",
-   "whatever", "the value from"). The fix goes to its cause, and there are two:
+   examples are "the id of the customer who placed the order that the parcel
+   belongs to", "whatever the resolver returned for it", and "the one that the
+   previous step picked". Count the hops. One hop along a relation that the
+   model names ("the order's customer") is a link. Two hops or more are an
+   indirection, and so is one hop along a relation the model does not name ("the
+   one that", "whatever", "the value from"). The fix goes to its cause, and
+   there are two:
 
    - The model has the term, and the code does not use it: the value is a
      primitive or a generic type where a domain type exists. Type it (§4,
@@ -847,12 +847,12 @@ signature cannot. That is two kinds of fact:
 A type that is a term's home in code (§3, "Domain model") also carries the
 term's definition: what the thing is in the problem, stated through terms that
 are defined without it. A definition says what the thing is, not what holds it,
-so a list of fields is still restated code. How the thing is made, changed,
-renewed or ended is the contract of the operation that does it, and that
-operation's doc owns it: a definition that gains such sentences states the
-contract twice. When the term's home is a glossary, the type named for the term
-links by its name, and its doc does not repeat the definition. It keeps its (b)
-facts, or it goes. Every other doc uses the term and does not define it again.
+so a list of fields is still restated code. How the thing is made, changed or
+ended is the contract of the operation that does it, and that operation's doc
+owns it: a definition that gains such sentences states the contract twice. When
+the term's home is a glossary, the type named for the term links by its name,
+and its doc does not repeat the definition. It keeps its (b) facts, or it goes.
+Every other doc uses the term and does not define it again.
 
 Everything else is restated code: the fields, the members, the steps, the
 mechanism, the history, the callers, the producers, the consumers and the uses.
@@ -1422,7 +1422,7 @@ and the fix.
 | **Unnamed tuple** | `return (a, b)`, positional bag, dict with implicit keys, `result[0]` at call sites | Named record / dataclass / struct / NamedTuple |
 | **Boolean blindness** | `f(true, false)` unreadable at the call site; a bool param that only picks a branch | Enum, or two named functions. Kill the flag param. |
 | **Algebraic blindness** | Impossible states are representable: co-dependent nullables, `status` string beside a payload, `(value, error)` both optional, "this field only matters when kind == X"; a doc that explains what a none, empty or zero value means ("none for the list", "0 means unlimited"), above all when several docs repeat it | Sum type / discriminated union / tagged variant. Make the illegal state unspeakable. |
-| **Primitive obsession** | `str`/`int`/`&[&str]` carrying domain meaning; a collection whose element type says nothing; two fields that must hold the same kind of value, typed independently; a value with an invariant the type does not carry ("validated", "resolved", "escaped"); re-validated at every use; a check of one field's range or form in its container's constructor, with a doc that says when the container errors | Wrapper type; validate once at the boundary. A constraint on one value lives in that value's type (a `Quantity` type, or a standard one such as Rust's `NonZeroU32`, not a check and an "Errors when the quantity…" sentence on `Line`), and the container's doc loses the sentence. A type earns its place by (a) linking the places that must agree and (b) saying what is inside |
+| **Primitive obsession** | `str`/`int`/`&[&str]` carrying domain meaning; a collection whose element type says nothing; two fields that must hold the same kind of value, typed independently; a value with an invariant the type does not carry ("validated", "resolved", "escaped"); re-validated at every use; a check of one field's range or form in its container's constructor, with a doc that says when the container errors | Wrapper type; validate once at the boundary. A constraint on one value lives in that value's type, a new one or one the language or a library already has, not in a check in its container with an "Errors when…" sentence, and the container's doc loses the sentence. A type earns its place by (a) linking the places that must agree and (b) saying what is inside |
 | **Unnamed return** | A return type that names nothing — `-> String`, `-> Vec<(A, B)>`, `-> bool`. The function's name is not the value's name: at the call site the name is gone and only the type is left | Name the thing returned, not just the act of returning it |
 | **Stringly-typed control flow** | Branching on magic strings | Enum / typed constants |
 | **Long function** | Does more than one thing; needs section comments; nesting past 3 | Extract along the section comments; guard clauses to flatten |
@@ -1586,25 +1586,22 @@ When the three answers do not point to one place, or the evidence is missing,
 the finding is an ASK. Its question lists the options and their radii.
 
 **Require, don't convert** is the case where the evidence says the code changes.
-A constraint that the model states on a value, such as a bucket's day being a
-UTC day or a quantity being at least one, is an invariant the code must carry,
-and the value's own type carries it (§4, "Primitive obsession"). The type
-requires: its constructor rejects a value that breaks the constraint, such as a
-time with no zone or another zone than UTC, or a quantity of zero. Where the
-language or a library the repo already uses has a type that carries the
-constraint, that type is the fix: Rust's `chrono::DateTime<Utc>` or
-`NonZeroU32`, Java's `Instant` (§5, "A library, not a home-grown one"). A new
-type is written only where none exists, as for a Python `datetime` or a Go
-`time.Time`, which may hold any zone. The type, new or standard, does not
-convert. Accepting other forms and converting them, such as reading a naive time
-as UTC, normalizing every zone, or clamping a count, is a second feature. It is
-made only where an edge actually sends that form, once, at that edge (§3, "Input
-pass"), and its `claim` names that producer: a caller, an input, a stored row.
-Conversion that nothing needs is speculative generality. A residue finding
-(above) whose root is an earlier fix of this run is tested against this rule
-before it is finished. When the earlier fix converts a form that nothing sends,
-the fix replaces the conversion with the type's requirement and does not
-complete the conversion.
+A constraint that the model states on a value, or that its meaning implies, is
+an invariant the code must carry, and the value's own type carries it (§4,
+"Primitive obsession"). The type requires: its constructor rejects a value that
+breaks the constraint. Where the language or a library the repo already uses has
+a type that carries the constraint, that type is the fix, such as an IP address
+type in place of a string (§5, "A library, not a home-grown one"). A new type is
+written only where none exists. The type, new or standard, does not convert.
+Accepting other forms and converting them, such as resolving a hostname where an
+address is required, trimming and lowercasing an identifier, or clamping a share
+into its range, is a second feature. It is made only where an edge actually
+sends that form, once, at that edge (§3, "Input pass"), and its `claim` names
+that producer: a caller, an input, a stored row. Conversion that nothing needs
+is speculative generality. A residue finding (above) whose root is an earlier
+fix of this run is tested against this rule before it is finished. When the
+earlier fix converts a form that nothing sends, the fix replaces the conversion
+with the type's requirement and does not complete the conversion.
 
 **ASK** — a change whose review (§3.0, step 6) needs a decision, not only a
 verdict. Its question says what is wrong, the options and which you'd pick.
