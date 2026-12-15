@@ -3,12 +3,13 @@
 # requires-python = ">=3.12"
 # dependencies = ["pydantic", "pyyaml"]
 # ///
-"""Checks run.py's diffing and round tagging on scratch repos. Run: evals/test_run.py"""
+"""Checks run.py's diffing, round tagging and reply reading, on scratch repos. Run: evals/test_run.py"""
 
+import json
 import tempfile
 from pathlib import Path
 
-from run import CACHE, Delta, Rechecks, RunDir, git, init_repo, rev_parse, snapshot
+from run import CACHE, Delta, Rechecks, Reply, RunDir, git, init_repo, rev_parse, snapshot
 
 
 def test_reversal(root: Path) -> None:
@@ -77,6 +78,21 @@ def test_rechecks_at_cap(root: Path) -> None:
     assert rnd.rechecks() == Rechecks(made=3, would_change=2), rnd.rechecks()
 
 
+def test_reply_turns() -> None:
+    """A background task that ends after the answer adds a turn; the report in the first turn is kept."""
+    events: list[dict[str, object]] = [
+        {"type": "system", "subtype": "init"},
+        {"type": "result", "result": "the report", "total_cost_usd": 9.0},
+        {"type": "assistant", "message": {"content": []}},
+        {"type": "result", "result": "stopped the timer", "total_cost_usd": 9.1},
+    ]
+    reply = Reply.read("\n".join(map(json.dumps, events)))
+    assert reply.turns == ("the report", "stopped the timer"), reply
+    assert (reply.result, reply.cost_usd) == ("stopped the timer", 9.1), reply
+    old = Reply.read(json.dumps({"type": "result", "result": "one turn", "total_cost_usd": 1.0}))
+    assert old.text == "one turn", old
+
+
 if __name__ == "__main__":
     CACHE.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=CACHE) as root:
@@ -84,4 +100,5 @@ if __name__ == "__main__":
         test_delete_then_restore(Path(root))
         test_tag(Path(root))
         test_rechecks_at_cap(Path(root))
+    test_reply_turns()
     print("ok")

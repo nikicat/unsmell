@@ -404,15 +404,15 @@ class RunRound:
 
     @property
     def log(self) -> Path:
-        """The path of the round's claude output."""
+        """The path of the round's claude output, one JSON event per line."""
         return self.run.path / f"round-{self.n}.json"
 
     def reply(self) -> "Reply":
         """Returns the round's claude reply.
 
-        Errors with ValidationError when its output is not claude's JSON reply.
+        Errors with ValueError when its output holds no result event.
         """
-        return Reply.model_validate_json(self.log.read_text())
+        return Reply.read(self.log.read_text())
 
     @property
     def record(self) -> Path:
@@ -558,12 +558,34 @@ class Report(BaseModel):
 
 
 class Reply(BaseModel, frozen=True):
-    """The JSON reply of one headless claude call."""
+    """The reply of one headless claude call: its last result event, and the results of all its turns.
+
+    A call has a turn more for each background task that finishes after the agent's answer, and the agent's report
+    may be in any of them.
+    """
 
     result: str = ""
     structured: dict[str, object] | None = Field(None, alias="structured_output")  # the reply under --json-schema
-    cost_usd: float = Field(0.0, alias="total_cost_usd")
+    cost_usd: float = Field(0.0, alias="total_cost_usd")  # of the whole call, all turns
     is_error: bool = False
+    turns: tuple[str, ...] = ()
+
+    @classmethod
+    def read(cls, stream: str) -> Self:
+        """Reads the reply from claude's stream-json output, or from a one-line --output-format json reply.
+
+        Errors with ValueError when the output holds no result event.
+        """
+        events = (json.loads(line) for line in stream.splitlines() if line.startswith("{"))
+        results = [e for e in events if e.get("type") == "result"]
+        if not results:
+            raise ValueError("no result event")
+        return cls.model_validate(results[-1] | {"turns": tuple(r.get("result", "") for r in results)})
+
+    @property
+    def text(self) -> str:
+        """The results of all the turns, in order."""
+        return "\n\n".join(self.turns)
 
 
 def outside_memory(cwd: Path | None) -> list[str]:
@@ -584,14 +606,23 @@ def claude(*args: str, prompt: str | None = None, cwd: Path | None = None, log: 
     """Runs headless claude under the eval config and returns its reply.
 
     Args:
-        args: Flags and the prompt argument, after `-p --output-format json`.
+        args: Flags and the prompt argument, after `-p --output-format stream-json`.
         prompt: Text to send on stdin. Without it, stdin is closed.
         log: File that gets stdout. Stderr goes beside it as .stderr when there is any.
 
-    Errors when claude exits non-zero, its stdout is not a JSON reply, or the reply has is_error.
+    Errors when claude exits non-zero, its stdout holds no result event, or the last one has is_error.
     """
     out = subprocess.run(
-        ["claude", "-p", "--output-format", "json", "--no-session-persistence", *outside_memory(cwd), *args],
+        [
+            "claude",
+            "-p",
+            "--output-format",
+            "stream-json",
+            "--verbose",  # stream-json requires it
+            "--no-session-persistence",
+            *outside_memory(cwd),
+            *args,
+        ],
         input=prompt,
         stdin=None if prompt else subprocess.DEVNULL,
         cwd=cwd,
@@ -604,8 +635,8 @@ def claude(*args: str, prompt: str | None = None, cwd: Path | None = None, log: 
         if out.stderr:
             log.with_suffix(".stderr").write_text(out.stderr)
     try:
-        reply = Reply.model_validate_json(out.stdout)
-    except ValidationError:
+        reply = Reply.read(out.stdout)
+    except (ValueError, ValidationError):
         raise RuntimeError(
             f"claude exited {out.returncode} without a JSON reply: {(out.stderr.strip() or out.stdout)[:200]}"
         ) from None
