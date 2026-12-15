@@ -421,6 +421,14 @@ rw: &'static [&'static str]    → "paths, absolute or ~/-relative to $HOME"  �
 pub exit: i32                  → "an exit status, 77 meaning refused"       ✗
 ```
 
+The sentence holds what the value's meaning implies, not only what a doc states.
+A count of units is never negative and never a fraction, and a price in minor
+units is a whole number. So `quantity: int`, or `number` in TypeScript, admits
+values that no line can hold, and that is a finding even when no doc or check in
+the repo mentions the bound. A bound that the meaning leaves open, such as
+whether a count may be zero, is not guessed: the fix that rules it out is an
+ASK.
+
 Write that sentence in the model's terms (§3, "Domain model"). When it can only
 reach the value through others ("the id of the account that owns the bucket"),
 the value is a concept that has no name yet, or one whose name the code does not
@@ -1836,7 +1844,13 @@ rewrite that reads badly in the report reads badly in the code.
 
 The `Fixed`, `Asked`, `Kept`, `Planned`, `Discarded`, `Skipped` and `Rejected`
 lines together account for every finding of the run, and the report names any
-finding still open (§5, "Every finding ends in a bucket"). In a run that commits
+finding still open (§5, "Every finding ends in a bucket"). Every decision the
+run made is reported as one, whether its finding was a FIX or an ASK. A decision
+is a fix that chose between defensible options. Examples are where a
+discrepancy's fix lands (§5, "Where a fix lands"), a term whose definition
+widened or narrowed, a contract that changed, and a bound that a type now
+enforces. Its line names the option taken and the one not taken, so that a
+reviewer sees the choice without opening `decisions.yaml`. In a run that commits
 (§3.2), each `Fixed`, `Asked` and `Kept` line starts with its commit's short
 sha, and the `Series` line follows them. Then one line names the run directory,
 so that the user can review the findings and decisions there, and the last line
