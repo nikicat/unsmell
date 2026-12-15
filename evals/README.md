@@ -18,10 +18,11 @@ The run invokes a plain `/unsmell:unsmell` headless, once, with the skill loaded
 from this checkout, and the skill lands its series of commits as SKILL.md §3.2
 describes. `main` stays at the fixture's base. The branch `round-0` holds the
 fixture's head, and `round-1` holds the run's result, which is the tip of the
-series. Open the repo in an editor to read the series commit by commit. A run
-that did not commit its whole result gets a `round 1: left uncommitted` commit
-on top of its tip. Older runs looped the skill over several rounds, and they
-read the same way, with one branch per round.
+series. Open the repo in an editor to read the series commit by commit. A skill
+run that did not commit its whole result gets a `round 1: left uncommitted`
+commit on top of its tip. Older runs looped the skill over several rounds. Their
+repos keep each round's tree at `refs/rounds/N`, with no branches, and their
+reports still load.
 
 The runs use their own Claude config in `~/.cache/unsmell-eval/config`. It has
 no CLAUDE.md, hooks or plugins, so that only the skill steers the result. Link
@@ -37,17 +38,17 @@ echo '{}' > ~/.cache/unsmell-eval/config/settings.json
 
 | Measure | Passes when |
 | -- | -- |
-| Convergence | the run's last re-check finds nothing it would change, within the skill's three re-checks |
+| Convergence | the skill run's last re-check finds nothing it would change, within the skill's re-check limit (SKILL.md §3.0, step 7) |
 | Reversals | no commit of the series brings back a line that an earlier commit removed |
-| Check | the fixture's `check` command passes on the run's result |
+| Check | the fixture's `check` command passes on the skill run's result |
 | Committed | the series holds the whole result, with nothing left uncommitted |
 | Stability | the above holds over repeated runs, since runs vary |
 
 ## Fixtures
 
 A fixture is a directory with a `fixture.toml`. It always holds `check`, a shell
-command that must pass after each round. The code under review comes from one of
-two places:
+command that must pass on the skill run's result. The code under review comes
+from one of two places:
 
 - A real commit. `source` names a local repo and `commit` a commit in it. The
   run's HEAD is the commit's parent and its working tree is the commit, so the

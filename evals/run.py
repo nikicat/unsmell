@@ -175,7 +175,7 @@ class Fixture(BaseModel, frozen=True):
     """A changeset that the eval reviews, read from a fixture directory."""
 
     name: str
-    check: str  # a shell command that must pass after every round
+    check: str
     origin: Annotated[Annotated[Commit, Tag("commit")] | Annotated[Trees, Tag("trees")], Discriminator(origin_kind)]
 
     @classmethod
