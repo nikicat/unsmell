@@ -470,7 +470,7 @@ def extract(run: RunDir) -> list[str]:
 def save_round(rnd: RunRound, out: StoredRound, fixture_name: str) -> list[str]:
     """Stores the round in out, with each of its changes in CHANGES, and returns the changes' ids."""
     out.patch.write_text(rnd.patch())
-    out.report.write_text(rnd.reply().result)
+    out.report.write_text(rnd.reply().text)
     ids: list[str] = []
     for skill_run in rnd.skill_runs():
         shutil.copytree(

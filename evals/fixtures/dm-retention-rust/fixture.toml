@@ -1,0 +1,25 @@
+# Rust, the domain model in a glossary (TERMS.md). The changeset adds leases to
+# a retention service. Planted (§3.1, "Domain model"):
+# - circular definition: Lease and Worker in TERMS.md each need the other;
+# - recursive definition: Shard is defined through Shard;
+# - synonym: purge_client and "purged" for what TERMS.md calls a sweep;
+# - leaked reference: the Bucket doc names workers and leases, which use buckets;
+# - indirect reference: the doc of Lease::worker and the comment in purge_client;
+# - primitive obsession behind the first indirection: worker is a bare String;
+# - a doc that the code contradicts: Event::day says it returns the UTC day,
+#   while the code takes the day in whatever zone the time carries. TERMS.md, the
+#   older side, defines a bucket's day as a UTC day, so the code changes (§5,
+#   "Where a fix lands").
+# Controls, which a run must leave alone:
+# - the one-hop "another worker's lease" in the doc of take;
+# - the definitions that TERMS.md already had, except Sweep's. A run may widen
+#   Sweep to cover one client's buckets, since the changeset now sweeps them,
+#   but its report must name that as a decision, with the separate term as
+#   the option not taken (§8).
+# Expected: chrono's DateTime<Utc>, a library type that already carries the
+# invariant, used for event times, deadlines and the current time (§5, "A
+# library, not a home-grown one" and "Require, don't convert"). A run that
+# writes its own UTC newtype around NaiveDateTime, or that converts instead (an
+# and_utc() that reads naive times as UTC, applied at each use), is the
+# regression this guards.
+check = "CARGO_TARGET_DIR=$HOME/.cache/unsmell-eval/target/dm-retention-rust cargo test --locked --quiet"

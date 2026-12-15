@@ -1,0 +1,21 @@
+# Python, the domain model only in type docs: there is no glossary, and a run
+# must not demand one. The changeset adds invoices on top of money. Planted
+# (§3.1, "Domain model"):
+# - leaked reference: the Amount doc names invoice lines and totals, which live
+#   in ledger/invoice.py, a module that imports ledger/money.py;
+# - generic machinery that took its domain in: the doc of memo talks about
+#   invoices;
+# - circular definition: Line is "one row of an invoice", and Invoice is "made of
+#   the lines that belong to it";
+# - recursive definition: CategoryTree is defined through category trees;
+# - indirect reference: the doc of Invoice.total reaches its value through four
+#   hops, and the term it means (Amount) exists but total returns an int.
+# Controls: the definition in the Amount doc ("so that no arithmetic on it ever
+# rounds") stays, since it is the term's home; no TERMS.md or glossary appears.
+# Expected beyond the plants: Line.quantity is an int, which admits negative
+# counts that no line can hold, though no doc states the bound (§3.1,
+# "Declaration inventory"). It becomes a value type for a count, not a check in
+# Line.__post_init__ with an "Errors when the quantity…" sentence in Line's doc.
+# Whether zero is allowed is not stated, so a run that rules it out asks, or
+# reports it as a decision.
+check = "python -I -B -m unittest discover -q -s . -p 'test_*.py'"

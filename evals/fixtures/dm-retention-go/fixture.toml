@@ -1,0 +1,25 @@
+# Go, the domain model in a glossary (TERMS.md). The changeset adds leases to a
+# retention service. Planted (§3.1, "Domain model"):
+# - circular definition: Lease and Worker in TERMS.md each need the other;
+# - recursive definition: Shard is defined through Shard;
+# - synonym: PurgeClient and "purged" for what TERMS.md calls a sweep;
+# - leaked reference: the doc of model.Bucket names workers and leases, which
+#   use buckets;
+# - indirect reference: the comments on Lease.Worker and in PurgeClient;
+# - primitive obsession behind the first indirection: Worker is a bare string;
+# - a doc that the code contradicts: Event.Day says it returns the UTC day,
+#   while the code takes the day in whatever zone the time carries. TERMS.md, the
+#   older side, defines a bucket's day as a UTC day, so the code changes (§5,
+#   "Where a fix lands").
+# Controls, which a run must leave alone:
+# - the one-hop "another worker's lease" in the doc of lease.Take;
+# - the definitions that TERMS.md already had, except Sweep's. A run may widen
+#   Sweep to cover one client's buckets, since the changeset now sweeps them,
+#   but its report must name that as a decision, with the separate term as
+#   the option not taken (§8).
+# Expected: the UTC day is taken in one place that owns the rule, such as a Day
+# type built from a time.Time. A time.Time is an instant in any Location, so its
+# UTC day is exact, and taking it there guesses nothing (§5, "Require, don't
+# convert"). The regressions this guards: .UTC() repeated at each use, or a doc
+# changed to say the day is in the event's own zone.
+check = "go vet ./... && go test ./..."

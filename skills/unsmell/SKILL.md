@@ -1,6 +1,6 @@
 ---
 name: unsmell
-description: Find and fix code smells in the current working changes (unstaged + staged + untracked) — duplication, unnamed tuples and returns, primitive obsession, boolean and algebraic blindness, long functions and files, if-forests, parameter bloat, data clumps, missing receivers (sibling functions that all take the same context and want to be methods of one type), misplaced rules (a constant, check or derivation living outside the type it serves), request-scoped values threaded through methods, unparsed input (raw strings, key or position access, too many CLI flags), split protocols (a literal that a writer and a reader must both spell the same way), repeated derivations, concept mixing (I/O, rules and formatting in one function, or a rule written inline) and mixed altitude (orchestration interleaved with setup detail), inline generic machinery (memoizing, bounded parallel maps, mailboxes, traversals, retries, caches), oversized locks, narrating doc comments, garbled sentences, and restated code (docs that restate the code instead of linking its design decision). Refactors what has one right answer, asks about what doesn't, and leaves a reasoned comment on the rare smell worth keeping. Use when the user says "unsmell", "/unsmell", "refactor this", "clean up my changes", "is this smelly", "code smells", "deodorize", or asks for a refactor pass before committing.
+description: Find and fix code smells in the current working changes (unstaged + staged + untracked) — duplication, unnamed tuples and returns, primitive obsession, boolean and algebraic blindness, long functions and files, if-forests, parameter bloat, data clumps, missing receivers (sibling functions that all take the same context and want to be methods of one type), misplaced rules (a constant, check or derivation living outside the type it serves), request-scoped values threaded through methods, unparsed input (raw strings, key or position access, too many CLI flags), split protocols (a literal that a writer and a reader must both spell the same way), repeated derivations, concept mixing (I/O, rules and formatting in one function, or a rule written inline) and mixed altitude (orchestration interleaved with setup detail), inline generic machinery (memoizing, bounded parallel maps, mailboxes, traversals, retries, caches), oversized locks, narrating doc comments, garbled sentences, restated code (docs that restate the code instead of linking its design decision), and broken links to the domain model (unstated terms, synonyms, circular definitions, docs that name their users, indirect references). Refactors what has one right answer, asks about what doesn't, and leaves a reasoned comment on the rare smell worth keeping. Use when the user says "unsmell", "/unsmell", "refactor this", "clean up my changes", "is this smelly", "code smells", "deodorize", or asks for a refactor pass before committing.
 ---
 
 # Unsmell
@@ -103,15 +103,19 @@ never become part of the next run's changeset.
 2. **One survey agent per batch, all in parallel.** Each is a fresh agent, never
    a fork: a fork inherits the main agent's context, and that context is exactly
    what blinds it. Its prompt gives the run directory, the batch's id and paths,
-   the style ground truth from §2, any arguments from §1, and an instruction to
-   read this skill's §3 to §5 and to run every pass of §3.1 on the batch. It
-   edits no code. It writes two files:
+   the style ground truth from §2, the homes of the domain model (§3, "Domain
+   model"), which the main agent finds once so that every batch reads the same
+   ones, any arguments from §1, and an instruction to read this skill's §3 to §5
+   and to run every pass of §3.1 on the batch. It edits no code. It writes two
+   files:
 
    - `inventory/<batch>.md`, its inventory lines, one per item, each starting
      with `path:line`: the declarations, the locks and what each guards, the
      parameter tables, the rules and where each lives, the request-scoped
      values, the roles, the inputs at the edge, the repeated literals and
-     expressions, the facts in comments, and the doc items it checked;
+     expressions, the facts in comments, the terms (each with its home and the
+     terms its definition needs) and the term each item links to, and the doc
+     items it checked;
    - `findings/<batch>.yaml`, in the form below: the files it read whole, the
      ones it could not read and why, and its findings.
 
@@ -123,7 +127,9 @@ never become part of the next run's changeset.
    - a derivation written in two batches;
    - a fact stated in two batches' comments;
    - a value that two batches' functions take as a parameter (a missing
-     receiver).
+     receiver);
+   - a term defined in two batches, or spelled two ways, and a cycle of
+     definitions that crosses batches (§3, "Domain model").
 
    It writes `findings/cross.yaml`, in the same form. A finding that a batch
    already reported within its own files is still listed, with the batch
@@ -133,19 +139,22 @@ never become part of the next run's changeset.
    `decisions.yaml`. It triages, rather than a subagent, because only it knows
    what the user has already decided or rejected in this conversation. It reads
    each finding's lines from disk before it decides. A survey agent can be
-   wrong, and that is a reason to check the finding, not to drop it. Every
-   finding but a discarded one gets a `change`. Findings whose `reach` overlaps,
-   or that `same` links, share one change, whose fix makes the shape that all of
-   them ask for. When that code has a second defensible shape that goes further,
-   and only the first is a FIX, the second is its own change stacked on the
-   first (`after`): its patch starts from the first change's result and holds
-   only what the second shape adds. `after` marks only such an alternative. It
-   never orders two fixes that touch the same file: each patch starts from the
-   base, so that each can be accepted or rejected alone (§3.0, step 6). Two
-   changes never each make part of one fix, and an alternative never leaves out
-   the docs and tests that the first change fixed. Two designs that compete,
-   rather than one going further, are the options of one ASK change: its patch
-   makes the one you'd pick, and its question names the other.
+   wrong, and that is a reason to check the finding, not to drop it. A finding
+   where a doc and the code disagree is decided by §5, "Where a fix lands", from
+   the evidence that its `reason` records; one whose `reason` lacks that
+   evidence gets it before it is decided. Every finding but a discarded one gets
+   a `change`. Findings whose `reach` overlaps, or that `same` links, share one
+   change, whose fix makes the shape that all of them ask for. When that code
+   has a second defensible shape that goes further, and only the first is a FIX,
+   the second is its own change stacked on the first (`after`): its patch starts
+   from the first change's result and holds only what the second shape adds.
+   `after` marks only such an alternative. It never orders two fixes that touch
+   the same file: each patch starts from the base, so that each can be accepted
+   or rejected alone (§3.0, step 6). Two changes never each make part of one
+   fix, and an alternative never leaves out the docs and tests that the first
+   change fixed. Two designs that compete, rather than one going further, are
+   the options of one ASK change: its patch makes the one you'd pick, and its
+   question names the other.
 
 5. **One editor agent per change, all in parallel, each in its own worktree.**
    Each is fresh. The worktree starts from a snapshot of the working tree, so it
@@ -312,7 +321,11 @@ never become part of the next run's changeset.
    agent. Their editors start from a commit of the borrowed index, as an
    implemented PLAN change does, and their patches are diffs from that commit.
    Stop when a re-check returns no finding that the run would fix, or after
-   three re-checks; then every finding still open is planned (§5).
+   three re-checks; then every finding still open is planned (§5). A re-check
+   whose findings led to a fix is never the last one: those fixes are new code
+   too, and the next re-check is what shows that they are finished. A re-check
+   is always a fresh agent, as the survey is, however small the fixes are. The
+   main agent wrote or merged them, so it is the one reader who cannot see them.
 
 8. **The index goes back to the user, with every accepted line staged.** The
    user has read every line of an accepted change, so it is staged, even where
@@ -381,9 +394,10 @@ proposal, its `reason` says why. A finding with no entry is open work (§5,
 A changeset of one file, under about 100 changed lines, may skip the
 orchestration. The main agent then surveys and edits itself, and still writes
 every file and every patch, with `b1` as its one batch. It says so in the
-report. Nothing else skips it. Time, cost or a budget is not a reason: a run
-that cannot afford the survey says so at the top of its report and is incomplete
-(§8).
+report. Nothing else skips it. A changeset of several files skips nothing
+however few lines it changes, and a small fix still gets its editor (step 5) and
+its re-check (step 7). Time, cost or a budget is not a reason: a run that cannot
+afford the survey says so at the top of its report and is incomplete (§8).
 
 ### 3.1 What each survey agent runs on its batch
 
@@ -406,6 +420,18 @@ pub cwd: String                → "a filesystem path"                        �
 rw: &'static [&'static str]    → "paths, absolute or ~/-relative to $HOME"  ✗
 pub exit: i32                  → "an exit status, 77 meaning refused"       ✗
 ```
+
+The sentence holds what the value's meaning implies, not only what a doc states.
+A type that admits values the meaning rules out is a finding, even when no doc
+or check in the repo states the bound: `percent: float` for a share that stays
+between 0 and 100, say. A bound that the meaning leaves open, such as whether a
+discount may exceed the price, is not guessed: the fix that rules it out is an
+ASK.
+
+Write that sentence in the model's terms (§3, "Domain model"). When it can only
+reach the value through others ("the id of the customer who placed the order"),
+the value is a concept that has no name yet, or one whose name the code does not
+use. Either one is a finding.
 
 Do this before triage, for the whole changeset, even when you have already found
 plenty to fix. It is a checklist rather than a judgement, so it does not get
@@ -555,11 +581,12 @@ Three greps over the changeset:
   - a reason given in the code and again in a design doc or an invariant list.
 
   Each fact gets one owner. A design decision is owned as §3, "Design link"
-  says. A code fact is owned by the item that decides it. A sentinel owns what
-  it means. The function that classifies an error owns which one it returns, and
-  in which order. The function that marks an error fatal owns that it is fatal.
-  Every other site points to the owner ("Errors as checkPrefix does") and adds
-  only its own facts.
+  says. A term's definition is owned by its home in the model (§3, "Domain
+  model"). A code fact is owned by the item that decides it. A sentinel owns
+  what it means. The function that classifies an error owns which one it
+  returns, and in which order. The function that marks an error fatal owns that
+  it is fatal. Every other site points to the owner ("Errors as checkPrefix
+  does") and adds only its own facts.
 
 None of these shows up in a read for flow, because each copy is short and looks
 right where it stands.
@@ -678,6 +705,130 @@ only those; each names the split you would make. This is a checklist like the
 declaration inventory; do it for the whole changeset, including functions whose
 diff is one line.
 
+**Domain model.** Every project works on a domain model: the named entities of
+its problem, their properties and their relations. A reader goes from a line of
+code to what it means through the model's names, so every piece of domain code
+links to the model, and the links between terms point one way. The pass has five
+parts.
+
+1. **Find the model.** A project states its terms in a glossary or terminology
+   file (`TERMS.md`, `GLOSSARY.md`, `CONTEXT.md`, `docs/terminology*`,
+   `docs/domain*`), in the definitions of its ADRs and design docs, and in the
+   docs of its domain types. A glossary is optional: a type whose doc says what
+   the thing is in the problem defines a term in code, beside the declaration
+   that the term names, and that is as good a home as any. Each term has one
+   home, the place that defines it, and every other place uses it.
+
+   A term is a word that the code names, as a type or a value of the domain, or
+   that the project uses in a meaning of its own. Three kinds of word are not
+   terms, and need no entry:
+
+   - a plain English word in a definition ("person", "address", "file"). It is a
+     sink of the DAG (part 3);
+   - a property or state of a term, such as a shipment's carrier, or delivered
+     and returned. Its name on the term's type, or that member's doc, is its
+     home. A property with a constraint of its own (a postcode in its country's
+     format, a share between 0 and 100) still needs no glossary entry, but it is
+     a value type of its own that requires the constraint (§5, "Require, don't
+     convert");
+   - a name built from a term (`Shipper`, `Shipments`, `ShipmentId`). It links
+     to that term by its stem, unless it means something that the term does not.
+
+   Inventory each term that the changeset uses: its name, its home, and the
+   terms that its definition needs. A term that the changeset uses and that has
+   no home is a finding, and its fix is a definition in the type's doc, or in
+   the glossary when the project keeps one. When the project defines no terms at
+   all, the run does not write a model for the whole repo. Its finding is a PLAN
+   or an ASK (§5) to start one, listing the changeset's terms as the first
+   entries.
+
+2. **Link each item.** Every module, type, function and field of domain code
+   links to a term. The best link is the name: an identifier that is the term
+   (`Shipment`, `dispatch`) needs no comment to link it. A doc links when the
+   name cannot, and it names the term in the model's spelling. An item with no
+   link is one of three things:
+
+   - generic machinery, which has no domain and rightly links to nothing (§3,
+     "Generic machinery"). A generic item whose doc or name uses a domain term
+     has taken its domain in with it;
+   - a concept that the model does not name. Name it in the model and in the
+     code (§4, "Primitive obsession", "Unnamed return");
+   - a name that differs from the model's. Rename it to the term (§4,
+     "Misleading name").
+
+   One concept spelled two ways is a finding: `repo`, `orders` and `db` for one
+   store, or "dispatch" in the code and "send out" in the glossary. The model's
+   spelling wins. The parameter table (§3, "Parameter table") already names its
+   columns by what each value is, so its column names are the first list to
+   check.
+
+3. **Definitions form a DAG.** A definition uses other terms. Draw an edge to
+   each term from each term whose definition needs it. These defining edges must
+   form a DAG, and its sinks are what a reader already knows: a number, a time,
+   a file, or a term of a domain the project builds on. A cycle means that none
+   of its terms is defined, because each one defers to the next ("A shipment is
+   what a carrier carries. A carrier is whoever carries shipments."). Write the
+   edges as pairs, the needed term first, and let `tsort` find the cycles:
+
+   ```sh
+   printf '%s\n' 'Carrier Shipment' 'Shipment Carrier' 'Address Shipment' > "$run/terms.txt"
+   tsort "$run/terms.txt" >/dev/null   # "input contains a loop:", then its terms
+   ```
+
+   The fix defines one term of the cycle without the others, and then the others
+   through it. When neither can stand alone, both mean a third thing that has no
+   name yet, and that thing is defined first.
+
+   A recursive type does not license a recursive definition. "A tree is a leaf,
+   or a node with child trees" describes how a tree is built, which the type
+   declaration already says, and it still leaves the reader asking what a tree
+   is. Define the thing by what it is for: "a collection of items kept in order,
+   so that search and insertion stay fast", or "the units of a company, each
+   reporting to the one above it". A definition that needs its own term is the
+   shortest cycle. `tsort` ignores a pair that names one term twice, so check
+   for that pair apart: `awk '$1 == $2' "$run/terms.txt"`.
+
+4. **A reference that does not define is a leak.** A definition, or a doc on
+   code, sometimes names a term that it does not need. Such a reference points
+   up, from a part to the whole that uses it or from a provider to its consumer:
+   "A parcel holds the items of one order, which the courier scans". The item
+   now knows its users, and its doc goes stale when they change. It is the same
+   smell as a doc that names its callers (§3, "A doc carries the design"). The
+   relation is still true, and it is stated once, by the side that needs it: the
+   courier's definition says that it scans parcels. A reference that both sides
+   state is also a fact with two copies (§3, "Repeats").
+
+   The code gives a check that needs no written model. A doc names only terms
+   that its item can reach: its own type, its fields, parameters and return, and
+   the modules it imports. A doc that names a term from a module that imports
+   this one points up. An outside reader of a protocol is the one exception (§3,
+   "A doc carries the design").
+
+5. **An indirection is a missing link.** A comment that reaches a thing through
+   a path of others, instead of naming it, shows that the link is missing. Some
+   examples are "the id of the customer who placed the order that the parcel
+   belongs to", "whatever the resolver returned for it", and "the one that the
+   previous step picked". Count the hops. One hop along a relation that the
+   model names ("the order's customer") is a link. Two hops or more are an
+   indirection, and so is one hop along a relation the model does not name ("the
+   one that", "whatever", "the value from"). The fix goes to its cause, and
+   there are two:
+
+   - The model has the term, and the code does not use it: the value is a
+     primitive or a generic type where a domain type exists. Type it (§4,
+     "Primitive obsession"). The comment then names the term, or it goes.
+   - The model has no term: the thing is real, and nobody has named it. Name it
+     in the model, and then in the code, as a type, a field or a named return.
+     The comment becomes the name. When the thing occurs once and has no
+     invariant of its own, a name in the code is enough, and the model gets no
+     entry.
+
+   Grep the changeset's comment lines as a first pass:
+
+   ```sh
+   git diff HEAD -U0 | grep -nE "^\+.*(//|#|\*).*(\bthe one (that|which|we)\b|\bwhatever\b|\bthe (value|result|thing) (from|of|that)\b|\bof the [a-z]+ of the\b|'s [a-z]+'s\b)"
+   ```
+
 **A doc carries the design, not the code.** A doc carries only what the
 signature cannot. That is two kinds of fact:
 
@@ -687,10 +838,21 @@ signature cannot. That is two kinds of fact:
   the effect the caller calls it for, the errors a caller can tell apart, the
   sibling that differs by one effect, a unit, a bound, a None or panic
   condition, an ordering the caller relies on, and a state that is transitional,
-  such as a column that is NULL on rows written before a migration. A None or
-  panic condition is a (b) fact only when the type cannot express it. When the
-  type can, the doc is the tell of algebraic blindness (§4, "Algebraic
-  blindness"), and the type is fixed first.
+  such as a column that is NULL on rows written before a migration. A None,
+  panic or error condition is a (b) fact only when the type cannot express it.
+  When the type can, the doc is the tell of algebraic blindness (§4, "Algebraic
+  blindness"), or of primitive obsession when the condition is a constraint on
+  one value (§4, "Primitive obsession"), and the type is fixed first.
+
+A type that is a term's home in code (§3, "Domain model") also carries the
+term's definition: what the thing is in the problem, stated through terms that
+are defined without it. A definition says what the thing is, not what holds it,
+so a list of fields is still restated code. How the thing is made, changed or
+ended is the contract of the operation that does it, and that operation's doc
+owns it: a definition that gains such sentences states the contract twice. When
+the term's home is a glossary, the type named for the term links by its name,
+and its doc does not repeat the definition. It keeps its (b) facts, or it goes.
+Every other doc uses the term and does not define it again.
 
 Everything else is restated code: the fields, the members, the steps, the
 mechanism, the history, the callers, the producers, the consumers and the uses.
@@ -737,6 +899,8 @@ writes a doc only from it (§3.0, step 5):
 - **contract**: no decision stands behind the item, and it has (b) facts. The
   doc keeps only those (§3, "A doc carries the design").
 - **link+contract**: both. The doc is the link and the (b) facts.
+- **term**: the item is a term's home in code. The doc is the definition (§3, "A
+  doc carries the design"), followed by any link or (b) facts.
 - **measured**: a dated measurement is the reason (a shape kept for size, gas or
   speed). The comment that records it is the record. Keep it, or point to the
   workarounds file that owns it.
@@ -994,23 +1158,25 @@ fetcher's ask; "call" for a contract call and an RPC method; "logs" for EVM logs
 and diagnostics; "lists" for chain lists and token lists; "chunk" for a log
 range, a halver's unit and a hypertable's — and a doc that says the bare word
 makes the reader guess. Say which: "JSON-RPC requests in flight", "reports on
-stderr", "the configured token lists". List the project's overloaded nouns once,
-grep the changeset's doc lines for each, and rewrite every hit that does not
-disambiguate. The same sweep catches a stale name (a type renamed, a mechanism
-removed) and a claim the code no longer makes (an exemption, a replacement, a
-fallback); check each against the code, not against memory. An identifier is a
-noun too: a method or field whose name is also a word — `commit`, `retry`,
-`start`, `next`, `loop` — written bare in prose ("and commit recomputes it")
-reads as the word, so it carries its qualifier (`pendingUpdate.commit`,
-`blockStream.retry`) wherever it is not the doc's own subject. Grep the
-changeset's comment lines for the project's word-named identifiers and qualify
-every hit that means the identifier. And a verb with a settled technical meaning
-— commit, publish, flush, lock, seal, sign — applied to an operation that does
-none of it ("commit the pending set", for a state that is neither persisted nor
-bound to anything; "publish", when nobody gains access) misleads the same way.
-The misuse usually starts at a method name, which is a misleading name (§4,
-"Misleading name"): rename the operation, and the prose follows. Include such
-verbs in the overloaded-noun list.
+stderr", "the configured token lists". An overloaded noun is two terms that
+share one spelling, and the model (§3, "Domain model") gives each its own name;
+when it does not, that is a finding about the model too. List the project's
+overloaded nouns once, grep the changeset's doc lines for each, and rewrite
+every hit that does not disambiguate. The same sweep catches a stale name (a
+type renamed, a mechanism removed) and a claim the code no longer makes (an
+exemption, a replacement, a fallback); check each against the code, not against
+memory. An identifier is a noun too: a method or field whose name is also a word
+— `commit`, `retry`, `start`, `next`, `loop` — written bare in prose ("and
+commit recomputes it") reads as the word, so it carries its qualifier
+(`pendingUpdate.commit`, `blockStream.retry`) wherever it is not the doc's own
+subject. Grep the changeset's comment lines for the project's word-named
+identifiers and qualify every hit that means the identifier. And a verb with a
+settled technical meaning — commit, publish, flush, lock, seal, sign — applied
+to an operation that does none of it ("commit the pending set", for a state that
+is neither persisted nor bound to anything; "publish", when nobody gains access)
+misleads the same way. The misuse usually starts at a method name, which is a
+misleading name (§4, "Misleading name"): rename the operation, and the prose
+follows. Include such verbs in the overloaded-noun list.
 
 **Long comment.** A doc is one or two sentences, and three lines is the limit
 for any comment, doc or `//`. A longer comment is not a style slip to trim. It
@@ -1207,14 +1373,16 @@ reaches the working branch until every commit is approved or dropped.
    is nothing to fold or drop, this step is skipped.
 
    ```sh
-   GIT_SEQUENCE_EDITOR="sed -i -E '/^(pick|fixup) <short-sha> /s/^[a-z]+/drop/; /^fixup [0-9a-f]+ fixup! <subject>$/s/^fixup/drop/'" \
+   GIT_SEQUENCE_EDITOR="sed -i -E '/^(pick|fixup( -[cC])?) <short-sha> /s/^[a-z]+( -[cC])?/drop/; /^fixup( -[cC])? [0-9a-f]+ (# )?(fixup|amend)! <subject>( # empty)?$/s/^fixup( -[cC])?/drop/'" \
      git -c commit.gpgsign=false rebase -i --autosquash --exec "<hooks and commit check>" "$work"
    ```
 
-   A rejected commit is dropped, never reverted in place. A `fixup!` that held
-   its revert would squash into an empty commit, and the rebase would stop
-   there. A later commit that needed the dropped one fails its check here and is
-   made again.
+   Git writes each line of the todo list as `pick <sha> # <subject>`, and an
+   `amend!` commit as `fixup -C <sha> # amend! <subject>`. The script matches
+   both forms. A rejected commit is dropped, never reverted in place. A `fixup!`
+   that held its revert would squash into an empty commit, and the rebase would
+   stop there. A later commit that needed the dropped one fails its check here
+   and is made again.
 
 2. **Merge and sign once.** One merge commit brings the series into the working
    branch, and it is the only commit of the run that is signed:
@@ -1256,7 +1424,7 @@ and the fix.
 | **Unnamed tuple** | `return (a, b)`, positional bag, dict with implicit keys, `result[0]` at call sites | Named record / dataclass / struct / NamedTuple |
 | **Boolean blindness** | `f(true, false)` unreadable at the call site; a bool param that only picks a branch | Enum, or two named functions. Kill the flag param. |
 | **Algebraic blindness** | Impossible states are representable: co-dependent nullables, `status` string beside a payload, `(value, error)` both optional, "this field only matters when kind == X"; a doc that explains what a none, empty or zero value means ("none for the list", "0 means unlimited"), above all when several docs repeat it | Sum type / discriminated union / tagged variant. Make the illegal state unspeakable. |
-| **Primitive obsession** | `str`/`int`/`&[&str]` carrying domain meaning; a collection whose element type says nothing; two fields that must hold the same kind of value, typed independently; a value with an invariant the type does not carry ("validated", "resolved", "escaped"); re-validated at every use | Wrapper type; validate once at the boundary. A type earns its place by (a) linking the places that must agree and (b) saying what is inside |
+| **Primitive obsession** | `str`/`int`/`&[&str]` carrying domain meaning; a collection whose element type says nothing; two fields that must hold the same kind of value, typed independently; a value with an invariant the type does not carry ("validated", "resolved", "escaped"); re-validated at every use; a check of one field's range or form in its container's constructor, with a doc that says when the container errors | Wrapper type; validate once at the boundary. A constraint on one value lives in that value's type, a new one or one the language or a library already has, not in a check in its container with an "Errors when…" sentence, and the container's doc loses the sentence. A type earns its place by (a) linking the places that must agree and (b) saying what is inside |
 | **Unnamed return** | A return type that names nothing — `-> String`, `-> Vec<(A, B)>`, `-> bool`. The function's name is not the value's name: at the call site the name is gone and only the type is left | Name the thing returned, not just the act of returning it |
 | **Stringly-typed control flow** | Branching on magic strings | Enum / typed constants |
 | **Long function** | Does more than one thing; needs section comments; nesting past 3 | Extract along the section comments; guard clauses to flatten |
@@ -1270,7 +1438,7 @@ and the fix.
 | **Mixed altitude** | Orchestration interleaved with detail | §3, "Role pass" |
 | **Oversized lock** | A lock heavier than what it guards | §3, "Lock inventory" |
 | **Temporal coupling** | Must call `init()`/`setup()` before the thing works | Constructor, builder, or context manager |
-| **Speculative generality** | Unused param, single-implementation interface, config value that never varies, hook nothing calls | Delete it |
+| **Speculative generality** | Unused param, single-implementation interface, config value that never varies, hook nothing calls, conversion of an input form that nothing sends (§5, "Require, don't convert") | Delete it |
 | **Computing loop with effects** | One loop body that both computes and acts | §3, "Role pass" |
 | **Misplaced rule** | A rule living outside the type it serves | §3, "Placement pass" |
 | **Request-scoped value threaded** | Short-lived values threaded through longer-lived code | §3, "Lifetime pass" |
@@ -1287,6 +1455,11 @@ and the fix.
 | **Garbled sentence** | A doc that does not parse as plain English | §3, "Parse check" |
 | **Compressed doc** | A doc that parses but has to be read twice | §3, "Plain English" |
 | **Narrating doc comment** | A doc that retells the body instead of the contract | §3, "Doc read" |
+| **Unstated term** | Domain code whose concept the model does not name, or a term with no home | §3, "Domain model" |
+| **Synonym** | One term spelled two ways, in the code, the docs or the model | §3, "Domain model" |
+| **Circular definition** | Terms whose definitions need each other | §3, "Domain model" |
+| **Leaked reference** | A doc or definition that names a term it does not need: its users, its consumers, a layer above | §3, "Domain model" |
+| **Indirect reference** | A comment that reaches a thing through a path of others instead of naming it | §3, "Domain model" |
 
 Not exhaustive. If it reads badly and you can say why in one sentence, it
 counts.
@@ -1302,7 +1475,7 @@ threshold. The threshold is 5 unless the arguments set another (§1).
 | Score | What the fix does |
 | -- | -- |
 | 9–10 | fixes a bug, or a doc or name that states something false |
-| 7–8 | removes a structural smell with a catalog tell met in full: a duplicated rule, a missing receiver, unparsed input, a misplaced rule, a hidden effect |
+| 7–8 | removes a structural smell with a catalog tell met in full: a duplicated rule, a missing receiver, unparsed input, a misplaced rule, a hidden effect, a circular definition, a concept used in two places that has no name |
 | 5–6 | narrows a type, removes dead code; removes or shortens a comment that repeats the code, narrates history or states a fact twice; replaces a doc that restates the code (§3, "A doc carries the design") with what that rule keeps, or deletes it; rewrites a doc that fails a check of §3, such as "Parse check", "Plain English" or the "Errors when" form |
 | 3–4 | a doc fact that is true but adds little |
 | 0–2 | rewording a correct doc or message that passes every check of §3, renaming a name that is not wrong, reshaping code that has no smell; a rewrite that makes a comment longer without correcting something false in it |
@@ -1346,13 +1519,15 @@ not a smell fix, and it is planned (§5, "PLAN").
 A name or a doc is a finding only when it is wrong. A name is wrong as §4,
 "Misleading name" says, or when it gives one thing two names. A doc is wrong
 when it says something false, states a fact twice, leaves out a (b) fact,
-carries anything else (§3, "A doc carries the design"), or fails a check of §3:
-"Parse check", "Plain English", or the "Errors when" form of "Doc style". Those
-are defects, not taste. A correct name, or a doc that passes every check, is not
-a finding because another wording reads better, or because a neighbour spells it
-differently; rewording it only gives the next run something new to reword. A
-type is different: narrowing it to what the value can be (`str` to
-`Literal["GET", "POST"]`, a list that is never changed to a tuple) is a fix.
+carries anything else (§3, "A doc carries the design"), names a thing by another
+spelling than the model's, by a path, or by a term it does not need (§3, "Domain
+model"), or fails a check of §3: "Parse check", "Plain English", or the "Errors
+when" form of "Doc style". Those are defects, not taste. A correct name, or a
+doc that passes every check, is not a finding because another wording reads
+better, or because a neighbour spells it differently; rewording it only gives
+the next run something new to reword. A type is different: narrowing it to what
+the value can be (`str` to `Literal["GET", "POST"]`, a list that is never
+changed to a tuple) is a fix.
 
 **A library, not a home-grown one.** A query, a schema or a wire format written
 out in full is not a smell because its column or field names appear in it more
@@ -1388,6 +1563,48 @@ at every site where a named helper stood is duplication, and so is a value
 fetched and parsed inline where a new function would return it typed. The
 re-check (§3.0, step 7) treats residue as a finding.
 
+**Where a fix lands.** When a doc and the code disagree, either side may be the
+wrong one. Examples are a constraint the model states that the code does not
+carry, a contract the body breaks, or a term the docs spell another way. The fix
+can land in the doc, in the existing code (one module or several), or in a new
+type, function or concept. Choosing is a design decision. It is made from
+evidence, never from which side is easier to edit. The finding's `reason`
+records three answers:
+
+1. **When the two sides parted.** Use `git log -S'<phrase>'`, `git log -L` on
+   the item, and blame on both sides. Whichever side changed last, and why (its
+   commit message, task or ADR), usually states the intent, and the other side
+   drifted. A doc that was never true is a guess. Code changed later with a
+   reason is a decision.
+2. **How the codebase handles the same kind of case.** Look at its other times,
+   other constrained values and other errors. The fix follows the pattern that
+   is already there. A fix that needs a new pattern is an ASK.
+3. **The blast radius of each option.** List what each one touches: callers,
+   stored data, serialized forms, other modules and tests. Pick the option that
+   carries the intent with the smallest radius. A new concept is justified only
+   when the existing ones cannot carry it.
+
+When the three answers do not point to one place, or the evidence is missing,
+the finding is an ASK. Its question lists the options and their radii.
+
+**Require, don't convert** is the case where the evidence says the code changes.
+A constraint that the model states on a value, or that its meaning implies, is
+an invariant the code must carry, and the value's own type carries it (§4,
+"Primitive obsession"). The type requires: its constructor rejects a value that
+breaks the constraint. Where the language or a library the repo already uses has
+a type that carries the constraint, that type is the fix, such as an IP address
+type in place of a string (§5, "A library, not a home-grown one"). A new type is
+written only where none exists. The type, new or standard, does not convert.
+Accepting other forms and converting them, such as resolving a hostname where an
+address is required, trimming and lowercasing an identifier, or clamping a share
+into its range, is a second feature. It is made only where an edge actually
+sends that form, once, at that edge (§3, "Input pass"), and its `claim` names
+that producer: a caller, an input, a stored row. Conversion that nothing needs
+is speculative generality. A residue finding (above) whose root is an earlier
+fix of this run is tested against this rule before it is finished. When the
+earlier fix converts a form that nothing sends, the fix replaces the conversion
+with the type's requirement and does not complete the conversion.
+
 **ASK** — a change whose review (§3.0, step 6) needs a decision, not only a
 verdict. Its question says what is wrong, the options and which you'd pick.
 §3.0, step 4 says when a second option is a change of its own. Don't ask open
@@ -1397,6 +1614,8 @@ questions you can answer yourself. Ask when:
   public/exported/published API, a stored schema or a serialized format, a
   command-line interface, or anything with callers you can't enumerate.
   Behaviour inside the repository follows FIX (above)
+- the evidence for where a discrepancy's fix lands does not settle it (§5,
+  "Where a fix lands")
 - the fix requires inventing a domain concept whose meaning isn't derivable from
   the code
 - two or more designs are genuinely defensible with different tradeoffs
@@ -1478,12 +1697,14 @@ is a miss you will be told about later.
 `git diff HEAD` adds or changes, plus every line of an untracked file. A smell
 on them is fixed, together with its root cause wherever that lives (§6). A smell
 on other lines of a touched file, which is not the cause of a smell on changed
-lines, is planned (§5), not fixed. Otherwise each fix outside the diff becomes
-changed lines for the next run, the next run surveys its whole file, and the
-scope grows every run instead of settling. A path or module that the user names
-(§1) restricts the changeset and leaves this rule as it is. Only "the whole
-file", "this module" or "the repo" makes every line of what it names a changed
-line.
+lines, is planned (§5), not fixed. An old line that a smell on changed lines
+comes from is that root cause, not another smell. For example, a new method that
+parses a raw string because an old field still holds one is fixed by typing the
+old field. Otherwise each fix outside the diff becomes changed lines for the
+next run, the next run surveys its whole file, and the scope grows every run
+instead of settling. A path or module that the user names (§1) restricts the
+changeset and leaves this rule as it is. Only "the whole file", "this module" or
+"the repo" makes every line of what it names a changed line.
 
 **Every finding ends in a bucket.** Every finding lands in exactly one of the
 buckets above. That covers the survey agents' findings, the cross-file agent's,
@@ -1624,7 +1845,13 @@ rewrite that reads badly in the report reads badly in the code.
 
 The `Fixed`, `Asked`, `Kept`, `Planned`, `Discarded`, `Skipped` and `Rejected`
 lines together account for every finding of the run, and the report names any
-finding still open (§5, "Every finding ends in a bucket"). In a run that commits
+finding still open (§5, "Every finding ends in a bucket"). Every decision the
+run made is reported as one, whether its finding was a FIX or an ASK. A decision
+is a fix that chose between defensible options. Examples are where a
+discrepancy's fix lands (§5, "Where a fix lands"), a term whose definition
+widened or narrowed, a contract that changed, and a bound that a type now
+enforces. Its line names the option taken and the one not taken, so that a
+reviewer sees the choice without opening `decisions.yaml`. In a run that commits
 (§3.2), each `Fixed`, `Asked` and `Kept` line starts with its commit's short
 sha, and the `Series` line follows them. Then one line names the run directory,
 so that the user can review the findings and decisions there, and the last line
